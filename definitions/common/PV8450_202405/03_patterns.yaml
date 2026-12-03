@@ -1,0 +1,80 @@
+# ========================================================================================
+# 03 PATTERNS – short step sequences (a cycle, a pulse block); reported on their own and
+#               used as building blocks in segments
+# ========================================================================================
+# HOW IT RUNS
+#   • matched left → right on the MERGED steps; after a match the search continues behind it
+#     (matches of one pattern never overlap; different patterns may)
+# FORMS
+#   name: [ A, B, C ]                                   short
+#   name: { description: ..., sequence: [ ... ] }       long (preferred)
+# ITEMS
+#   CCCV_STD_CHA_FULL            plain name = base OR standard label
+#   std_cycle*3                  another pattern / label, n times in a row
+#   { base_label: REST, time_duration_s: [ 29*60, 31*60 ] }   item with conditions
+#       label key: base_label | standard_label | label (= either); "A|B" = any of
+#       + any condition (ranges, formulas, prev./next. = neighbour STEPS, or. groups)
+#       + optional repeat: n
+#   item with an or. group or several lines → block style ( - key: value ), not { }
+# RULES
+#   • write ONE REST where the cycler splits rests – merge already joined them
+#     ({ base_label: REST, repeat: 2 } can never match)
+#   • a rest next to the pattern's rest merges with it → mind duration limits
+# THIS FILE   shared (common/PV8450_202405) – included by project definitions; a change here
+#             affects every definition that includes it. To change one project only, redefine
+#             the item with the SAME NAME in that project's file (it replaces this one).
+# EXAMPLE
+#   std_cycle:
+#     description: std discharge, 30 min rest, std charge, 30 min rest
+#     sequence:
+#       - CC_STD_DCH_FULL
+#       - { base_label: REST, time_duration_s: [ 29*60, 31*60 ] }
+#       - CCCV_STD_CHA_FULL
+#       - { base_label: REST, time_duration_s: [ 29*60, 31*60 ] }
+# CHECK       python -c "from seg import read_samples, load_definition; s=read_samples()['C48T1_B3']; load_definition(s['definition'], s)"
+#             reports every problem at once (column names are NOT checked – see §6)
+# MORE        docs/definitions_guideline.md  §10 patterns  (conditions §4, formulas §5)
+# ========================================================================================
+
+patterns:
+  
+  #########################################
+  # PV 8450 standard cycle
+  #########################################
+
+  init_std_cycle:
+    description: PV 8450 - initial standard cycle
+    sequence:
+      - CC_INIT_STD_DCH_FULL
+      - { base_label: REST, time_duration_s: [ 29*60, 31*60 ] }  # 30±1 min
+      - CCCV_STD_CHA_FULL
+      - { base_label: REST, time_duration_s: [ 29*60, 31*60 ] }  # 30±1 min
+
+  std_cycle:
+    description: PV 8450 standard cycle - standard discharge, 30 min rest, standard charge, 30 min rest
+    sequence:
+      - CC_STD_DCH_FULL
+      - { base_label: REST, time_duration_s: [ 29*60, 31*60 ] }  # 30±1 min
+      - CCCV_STD_CHA_FULL
+      - { base_label: REST, time_duration_s: [ 29*60, 31*60 ] }  # 30±1 min
+
+  #########################################
+  # PV 8450 RPT pulse block
+  #########################################
+
+  rpt_pulse_block:
+    description: PV 8450 RPT pulse block - 18 s discharge, 300 s rest, 18 s charge, 300 s rest
+    sequence:
+      - CC_PULSE_DCH_RPT
+      - { base_label: REST, time_duration_s: [ 295, 305 ] }  # 300±5 s
+      - CC_PULSE_CHA_RPT
+      - { base_label: "REST|GAP", time_duration_s: [ 295, null ] }  # 300±5 s
+
+  #########################################
+  # PV 8450 SOC setting
+  #########################################
+  soc_set:
+    description: PV 8450 SOC setting discharge, then its rest
+    sequence:
+      - { standard_label: "CC_DCH_SOC_SET|CCCV_DCH_SOC_SET" }
+      - { base_label: "REST|GAP", time_duration_s: [ 29*60, 12*3600 ] }

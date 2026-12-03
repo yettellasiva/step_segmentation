@@ -1,0 +1,50 @@
+# ========================================================================================
+# 02 STANDARD LABELS – WHICH test-procedure step is this?              (column standard_label)
+# ========================================================================================
+# HOW IT RUNS
+#   • at most ONE per step: checked top → down, FIRST match wins, none = empty (normal)
+#   • runs once, on the merged steps, after the base labels; not used by merge
+# RULES
+#   • start every label with base_label: X  (also prev.base_label / next2.base_label; names or
+#     "A|B" only) – then add only what refines it: C-rate, phase, temperature, cut-off, SOC
+#   • cannot use standard_label; a name is a base OR a standard label, never both
+# THIS FILE   project definition. include: [common/...] pulls in shared standard_labels
+#             (path relative to definitions/). Own items are checked first; same name = replaces
+#             the shared one. Only `standard_labels:` and `include:` allowed here.
+# ----------------------------------------------------------------------------------------
+# CONDITIONS  (all lines of a label/item must hold = AND)
+#   col: [lo, hi]              range, limits included; null = open side
+#   col: X   /   col: "X|Y"    equals / any of (text). Numbers: use a range, never equality
+#   prev.col  next.col  prev2.col   same check on a neighbour step (Gap rows count as steps)
+#   or.<name>: [ {..}, {..} ]  at least one block must hold
+#   NaN, a missing neighbour or a missing column NEVER matches
+# LIMIT FORMULAS  cap  vmax  vmin  vbc  vmax_pulse  vmin_pulse  e_nom  std_temp  temp_tol  inf
+#                 this.X  prev.X  next.X  |  abs() min() max()  |  + - * / **
+#   e.g. cc_current_A: [ cap*0.95/3, cap*1.05/3 ]   (C/3 ±5 %)
+# COMMON COLUMNS  mode (CHARGE/DISCHARGE/REST/GAP)  step_phase (CC/CP/CV/CC-CV/CP-CV/REST/OTHER/GAP)
+#   time_duration_s  Current_A_median  Voltage_V_end  cc_current_A  cv_end_current_A
+#   phase_coverage  SOC_PV_start/_end  T_Chamber_degC_mean  T_Cell_degC_start/_end
+#   (all columns + units: docs/definitions_guideline.md §6)
+# ----------------------------------------------------------------------------------------
+# EXAMPLE
+#   CCCV_STD_CHA_FULL:
+#     description:      C/3 CC-CV charge to vmax at std_temp
+#     base_label:       CHA_UMAX
+#     step_phase:       CC-CV
+#     cc_current_A:     [ cap*0.95/3, cap*1.05/3 ]
+#     or.temp_check:
+#       - { T_Chamber_degC_mean: [ std_temp-temp_tol, std_temp+temp_tol ] }
+#       - { T_Cell_degC_mean:    [ std_temp-temp_tol, std_temp+temp_tol ] }
+# CHECK       python -c "from seg import read_samples, load_definition; s=read_samples()['C48T1_B3']; load_definition(s['definition'], s)"
+#             reports every problem at once (column names are NOT checked – see §6)
+# MORE        docs/definitions_guideline.md  §4 conditions  §5 formulas  §9 standard labels
+# ========================================================================================
+
+include: [common/PV8450_202405/02_standard_labels.yaml]
+
+standard_labels:
+
+  SHORT_GAP_1H:
+    description: maximum of 1h gap
+    base_label: GAP
+    time_duration_s: [ 0, 61*60 ]

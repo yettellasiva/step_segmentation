@@ -1,0 +1,202 @@
+# ========================================================================================
+# 01 BASE LABELS – WHAT physical kind of step is this?                     (column base_label)
+# ========================================================================================
+# HOW IT RUNS
+#   • every step gets exactly ONE base label: checked top → down, FIRST match wins, none = NO_LABEL
+#   • runs twice: on the raw steps (merge uses these) and again on the merged steps
+#     → limits must also fit a merged step (e.g. a merged rest has its full duration)
+# RULES
+#   • order = priority: specific before general (pulses before DCH_UMIN / DCH_Q)
+#   • cannot use base_label / standard_label; same meaning in every project (physics only)
+#   • every label gets a description:
+# THIS FILE   shared (common/PV8450_202405) – included by project definitions; a change here
+#             affects every definition that includes it. To change one project only, redefine
+#             the item with the SAME NAME in that project's file (it replaces this one).
+#   NOTE      all charge / discharge / pulse labels below need prev.mode: REST and next.mode: REST
+#             → a step right after a Gap, at the file ends or between charge and discharge = NO_LABEL
+# ----------------------------------------------------------------------------------------
+# CONDITIONS  (all lines of a label/item must hold = AND)
+#   col: [lo, hi]              range, limits included; null = open side
+#   col: X   /   col: "X|Y"    equals / any of (text). Numbers: use a range, never equality
+#   prev.col  next.col  prev2.col   same check on a neighbour step (Gap rows count as steps)
+#   or.<name>: [ {..}, {..} ]  at least one block must hold
+#   NaN, a missing neighbour or a missing column NEVER matches
+# LIMIT FORMULAS  cap  vmax  vmin  vbc  vmax_pulse  vmin_pulse  e_nom  std_temp  temp_tol  inf
+#                 this.X  prev.X  next.X  |  abs() min() max()  |  + - * / **
+#   e.g. cc_current_A: [ cap*0.95/3, cap*1.05/3 ]   (C/3 ±5 %)
+# COMMON COLUMNS  mode (CHARGE/DISCHARGE/REST/GAP)  step_phase (CC/CP/CV/CC-CV/CP-CV/REST/OTHER/GAP)
+#   time_duration_s  Current_A_median  Voltage_V_end  cc_current_A  cv_end_current_A
+#   phase_coverage  SOC_PV_start/_end  T_Chamber_degC_mean  T_Cell_degC_start/_end
+#   (all columns + units: docs/definitions_guideline.md §6)
+# ----------------------------------------------------------------------------------------
+# EXAMPLE
+#   DCH_UMIN:
+#     description:   discharge ending at vmin, between two rests
+#     mode:          DISCHARGE
+#     prev.mode:     REST
+#     next.mode:     REST
+#     Voltage_V_end: [ vmin-0.002, vmin+0.001 ]
+# CHECK       python -c "from seg import read_samples, load_definition; s=read_samples()['C48T1_B3']; load_definition(s['definition'], s)"
+#             reports every problem at once (column names are NOT checked – see §6)
+# MORE        docs/definitions_guideline.md  §4 conditions  §5 formulas  §8 base labels
+# ========================================================================================
+
+# Labels only CC pulses, CC-CV pulses based on 2s,10s,18s,180s duration alone,
+# doesnt check for temperature or current - it general pulse
+
+base_labels:
+  ########################################
+  # PULSES
+  ########################################
+  PULSE_DCH_TIME:
+    description: Discharge pulse for fixed durations [2,10, 18, 180s]
+    mode: DISCHARGE
+    next.mode: REST
+    prev.mode: REST
+    Current_A_median: [ -1201, -0.5 ]
+    or.time_check:  # 0.1 s buffer
+      - time_duration_s: [ 1.9,  2.1 ]
+      - time_duration_s: [ 9.9,  10.1 ]
+      - time_duration_s: [ 17.9,  18.1 ]
+      - time_duration_s: [ 179,  181 ]
+
+  PULSE_CHA_TIME:
+    description: Charge pulse for fixed durations [2,10, 18, 180s]
+    mode: CHARGE
+    next.mode: REST
+    prev.mode: REST
+    Current_A_median: [ 0.5, 601 ]
+    or.time_check: # 0.1 s buffer
+      - { time_duration_s: [ 1.9,  2.1 ] }
+      - { time_duration_s: [ 9.9,  10.1 ] }
+      - { time_duration_s: [ 17.9,  18.1 ] }
+      - { time_duration_s: [ 179,  181 ] }
+
+  PULSE_DCH_5PERC:
+    description: Discharge pulse for 5 perc and <=180s pulse
+    mode: DISCHARGE
+    next.mode: REST
+    prev.mode: REST
+    time_duration_s: [ 1.9,  181 ]
+    Current_A_median: [ -1201, -0.5 ]
+    SOC_PV_end: [ this.SOC_PV_start - 5.05, this.SOC_PV_start - 4.95 ]
+
+  PULSE_CHA_5PERC:
+    description: Charge pulse for 5 perc and <=180s pulse
+    mode: CHARGE
+    next.mode: REST
+    prev.mode: REST
+    time_duration_s: [ 1.9,  181 ]       # 0.1 s buffer
+    Current_A_median: [ 0.5, 601 ]
+    SOC_PV_end: [ this.SOC_PV_start + 4.95, this.SOC_PV_start + 5.05 ]
+
+  PULSE_DCH_UMIN:
+    description: Discharge pulse ended due to Umin for <=5 perc and <=180s pulse
+    mode: DISCHARGE
+    next.mode: REST
+    prev.mode: REST
+    time_duration_s: [ 1.9,  181 ]
+    Current_A_median: [ -1201, -0.5 ]
+    Voltage_V_end: [ null, vmin_pulse+0.001 ]
+    SOC_PV_end: [ this.SOC_PV_start - 5.05, this.SOC_PV_start ]
+
+  PULSE_CHA_UMAX:
+    description: Charge pulse for <=5 perc and <=180s pulse
+    mode: CHARGE
+    next.mode: REST
+    prev.mode: REST
+    time_duration_s: [ 1.9,  181 ]       # 0.1 s buffer
+    Current_A_median: [ 0.5, 601 ]
+    Voltage_V_end: [ vmax_pulse-0.001, null ]
+    SOC_PV_end: [ this.SOC_PV_start, this.SOC_PV_start + 5.05 ]
+
+  ########################################
+  # Discharge & Charge steps
+  ########################################
+  DCH_UMIN: #the only overlap with PULSE_DCH_UMIN is when DCH_TO_UMIN takes <=180s
+    description: Discharge until min voltage
+    mode: DISCHARGE
+    next.mode: REST
+    prev.mode: REST
+    Current_A_median: [ -1201, -0.5 ]
+    Voltage_V_end: [ vmin-0.002, vmin+0.001 ]
+
+  DCH_Q:
+    description: Any Discharge which doesnt hit min voltage at end
+    mode: DISCHARGE
+    next.mode: REST
+    prev.mode: REST
+    Current_A_median: [ -1201, -0.5 ]
+    Voltage_V_end: [ vmin+0.001, null ]
+
+  CHA_UMAX: #the only overlap with PULSE_CHA_UMAX is when CHA_TO_UMAX takes <=180s
+    description: Charging until max voltage
+    mode: CHARGE
+    next.mode: REST
+    prev.mode: REST
+    Current_A_median: [ 0.5, 601 ]
+    Voltage_V_end: [ vmax-0.002, vmax+0.002 ]
+
+  CHA_Q:
+    description: Any charge which doesnt hit max voltage at end
+    mode: CHARGE
+    next.mode: REST
+    prev.mode: REST
+    Current_A_median: [ 0.5, 601 ]
+    Voltage_V_end: [ null, vmax-0.002 ]
+
+  ########################################
+  # REST
+  ########################################
+  REST: # rest step (1 s … 24 h)
+    description: Rest (no current)
+    mode: REST
+    time_duration_s: [ 1, 3600*48 ]
+
+  ########################################
+  # Current drop or transition (unintended)
+  ########################################
+
+  REST_SPIKE: # drop in current during discharge or charge phase
+    description: Short rest (≤ 1 s) between two steps of the same mode
+    mode: REST
+    time_duration_s: [ 0, 1 ]
+    or.current_adjacent:
+      - { prev.mode: DISCHARGE, next.mode: DISCHARGE }
+      - { prev.mode: CHARGE,    next.mode: CHARGE }
+
+  REST_TRANSITION: # transition phase from charge to discharge or vice-versa
+    description: transition phase (≤ 1 s) between a charge and a discharge step
+    mode: REST
+    time_duration_s: [ 0, 1 ]
+    or.current_adjacent:
+      - { prev.mode: CHARGE, next.mode: DISCHARGE }
+      - { prev.mode: DISCHARGE,    next.mode: CHARGE }
+
+  ########################################
+  # Current Spike (unintended)
+  ########################################
+  SHORT_CURRENT_SPIKE: # short current pulse which can be ignored generally
+    description: Short charge/discharge (≤ 1 s) during rest with limited amplitude
+    mode: CHARGE|DISCHARGE
+    time_duration_s: [ 0, 1 ]
+    prev.mode: REST
+    next.mode: REST
+    or.current_check:
+      - { Current_A_median: [ -cap/50, cap/50 ] }
+      - { Current_A_median: [ -0.5, 0.5 ] }
+
+  CURRENT_SPIKE: # short current pulse inside a rest which needs attention
+    description: Short charge/discharge (≤ 1 s) between two rest steps
+    mode: CHARGE|DISCHARGE
+    time_duration_s: [ 0, 1 ]
+    prev.mode: REST
+    next.mode: REST
+
+  ########################################
+  # Storage phases (gap in data)
+  ########################################
+  GAP: # more than 15 min of gap in data (same def as in step features)
+    description: Data gap (no measurement point) for more than 15 min
+    mode: GAP
+    time_duration_s: [ 900, null ]

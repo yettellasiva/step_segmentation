@@ -5,13 +5,18 @@ Read and check one definition folder.
     definition = load_definition("custom/c48t1_definitions", sample_config)
 A definition folder (any depth below definitions/, e.g. definitions/custom/c48t1_definitions/) holds
 numbered YAML files, one per level:
-    00_settings.yaml   settings:   merge, default_label
-    01_labels.yaml     labels:     step-feature conditions per label
-    02_patterns.yaml   patterns:   label sequences (items may carry conditions)
-    03_segments.yaml   segments:   tests built from patterns + labels, with variants
-    04_chains.yaml     chains:     ordered segments
+    00_settings.yaml          settings:         merge
+    01_base_labels.yaml       base_labels:      step-feature conditions per base label (labelled first;
+                                                usually includes a shared common/... file and overrides by name)
+    02_standard_labels.yaml   standard_labels:  step-feature conditions per standard label (labelled second,
+                                                may use the base_label column: base_label: DCH_UMIN)
+    03_patterns.yaml          patterns:         label sequences (items may carry conditions)
+    04_segments.yaml          segments:         tests built from patterns + labels, with variants
+    05_chains.yaml            chains:           ordered segments
 A numbered file may only contain its own section (plus `include:`); files without a number
-may contain any section. `include: [common/TA_T/label_rest.yaml]` adds the items of another file
+may contain any section. An included file may only contain the section(s) of the file that includes it
+(e.g. files included from 01_base_labels.yaml only base_labels:).
+How to write definitions: docs/definitions_guideline.md. `include: [common/PV8450_202405/Base_labels.yaml]` adds the items of another file
 (path relative to the definitions/ folder) as if they were written here.
 All problems are collected and raised together as one DefinitionError, so a typo never
 silently changes a result.
@@ -28,17 +33,21 @@ import numpy as np
 import yaml
 logger = logging.getLogger(__name__)
 DEFINITIONS_ROOT = Path(__file__).resolve().parents[1] / "definitions"
-SECTIONS = ("labels", "patterns", "segments", "chains")
+SECTIONS = ("base_labels", "standard_labels", "patterns", "segments", "chains")
+LABEL_SECTIONS = ("base_labels", "standard_labels")
 FILE_KEYS = {"include", "settings", *SECTIONS}
-FILE_NUMBER_SECTION = {"00": "settings", "01": "labels", "02": "patterns", "03": "segments", "04": "chains"}
-SETTINGS_DEFAULT = {"default_label": "NO_LABEL", "merge": {}}
+FILE_NUMBER_SECTION = {"00": ("settings",), "01": ("base_labels",), "02": ("standard_labels",),
+                       "03": ("patterns",), "04": ("segments",), "05": ("chains",)}
+LABEL_COLUMN = {"base_labels": "base_label", "standard_labels": "standard_label"}
+# Base label of a step that fits no base label. Fixed, not configurable; reserved (cannot be defined as
+# a label) but usable in patterns, segments and chain `between` lists. No standard label = '' (empty).
+NO_LABEL = "NO_LABEL"
+SETTINGS_DEFAULT = {"merge": {}}
 MERGE_KEYS = {"join_adjacent", "bridges"}
 PATTERN_KEYS = {"description", "sequence"}
 SEGMENT_KEYS = {"description", "variants"}
 CHAIN_KEYS = {"description", "variants", "between", "between_pairs"}
-NEIGHBOUR_NAME = re.compile(r"^(?:this|(prev|next)([1-9]\d*)?)$")   # this, prev, prev2, next, next3, ...
-
-
+NEIGHBOUR_NAME = re.compile(r"^(?:this|(prev|next)([1-9]\d*)?)$")
 def neighbour_shift(name) -> int | None:
     """Row shift for a neighbour name: 'this' → 0, 'prev' / 'prev1' → 1, 'prev2' → 2,
     'next' → -1, 'next3' → -3 (pandas .shift() sign); None if `name` is not a neighbour name."""
@@ -49,12 +58,8 @@ def neighbour_shift(name) -> int | None:
     if direction is None:
         return 0
     return int(steps or 1) * (1 if direction == "prev" else -1)
-
-
 def is_neighbour(name) -> bool:
     return neighbour_shift(name) is not None
-
-
 FORMULA_FUNCTIONS = {"abs": np.abs, "min": np.minimum, "max": np.maximum}
 FORMULA_ARG_COUNT = {"abs": 1, "min": 2, "max": 2}
 _TERM = re.compile(r"^\s*([^\s*]+)\s*(?:\*\s*(\d+))?\s*$")
@@ -92,16 +97,21 @@ def formula_names(sample_config: dict) -> dict:
     Parameters
     ----------
     sample_config : needs nominal_capacity, max_volt, min_volt, vbc_volt;
-                    optional std_temperature (25), temp_threshold (3), nominal_energy
+                    optional std_temperature (25), temp_threshold (3), nominal_energy,
+                    min_pulse_volt, max_pulse_volt
     Returns
     -------
-    {"cap", "vmax", "vmin", "vbc", "std_temp", "temp_tol", "e_nom", "inf"} → float
+    {"cap", "vmax", "vmin", "vbc", "std_temp", "temp_tol", "e_nom", "inf", "vmin_pulse", "vmax_pulse"} → float
+    (e_nom, vmin_pulse, vmax_pulse are NaN if missing in the sample → conditions using them never match)
     """
     return dict(cap=sample_config["nominal_capacity"], vmax=sample_config["max_volt"],
                 vmin=sample_config["min_volt"], vbc=sample_config["vbc_volt"],
                 std_temp=sample_config.get("std_temperature", 25),
                 temp_tol=sample_config.get("temp_threshold", 3),
-                e_nom=sample_config.get("nominal_energy", np.nan), inf=np.inf)
+                e_nom=sample_config.get("nominal_energy", np.nan), inf=np.inf,
+                vmin_pulse=sample_config.get("min_pulse_volt", np.nan),
+                vmax_pulse=sample_config.get("max_pulse_volt", np.nan),
+                )
 def check_formula(formula: str, allowed_names: set) -> tuple[list[str], set]:
     """Check a formula against a whitelist (numbers, + - * / ** % //, allowed names,
     this.<column> / prev.<column> / next.<column>, prevN / nextN (prev2.X, next3.X),
@@ -148,16 +158,28 @@ def check_formula(formula: str, allowed_names: set) -> tuple[list[str], set]:
             if not (isinstance(node.func, ast.Name) and node.func.id in FORMULA_FUNCTIONS) or node.keywords:
                 problems.append(f"formula '{formula}': only abs(), min(a, b), max(a, b) may be called")
             elif len(node.args) != FORMULA_ARG_COUNT[node.func.id]:
-                # np.minimum(a, b, c) would take c as the output array and fail at runtime
                 problems.append(f"formula '{formula}': {node.func.id}() needs exactly "
                                 f"{FORMULA_ARG_COUNT[node.func.id]} argument(s), got {len(node.args)}")
         else:
             problems.append(f"formula '{formula}': '{type(node).__name__}' not allowed")
     return problems, neighbour_columns
 def _read_definition_file(path: Path, collected: dict, already_read: set, problems: list,
-                          is_project_file: bool, definitions_root: Path) -> list[Path]:
-    """Add one file's items to `collected`; returns the files it includes (read later).
-    A project file may replace an included item of the same name; any other duplicate is a problem."""
+                          is_project_file: bool, definitions_root: Path,
+                          allowed_sections: tuple | None = None, included_from: str = "") -> list[tuple]:
+    """Add one file's items to `collected`; returns the files it includes as (path, allowed_sections, name of
+    the including file), read later.
+    A project file may replace an included item of the same name; any other duplicate is a problem.
+    Section rules:
+      numbered file (01_base_labels.yaml)  → only its own section (FILE_NUMBER_SECTION)
+      included file                        → only the sections allowed in the file that includes it, e.g.
+                                             a file included from 01_base_labels.yaml may only hold base_labels:
+                                             (also for files included further down)
+      unnumbered project file              → any section
+    Example
+    -------
+        01_base_labels.yaml: include: [common/PV8450_202405/Base_labels.yaml]
+        Base_labels.yaml holds standard_labels:  → problem "... may only contain base_labels: ..."
+    """
     path = path.resolve()
     if path in already_read:
         return []
@@ -168,18 +190,30 @@ def _read_definition_file(path: Path, collected: dict, already_read: set, proble
         problems.append(str(exc)); return []
     except (OSError, yaml.YAMLError) as exc:
         problems.append(f"{path}: {exc}"); return []
-    if unknown := set(content) - FILE_KEYS:
+    if "labels" in content:
+        problems.append(f"{path.name}: 'labels:' was split into 'base_labels:' (01_base_labels.yaml) and "
+                        f"'standard_labels:' (02_standard_labels.yaml); rename it")
+    if unknown := set(content) - FILE_KEYS - {"labels"}:
         problems.append(f"{path.name}: unknown top-level key(s) {sorted(unknown)} (allowed: {sorted(FILE_KEYS)})")
     file_number = path.name[:2] if path.name[:2].isdigit() and path.name[2:3] == "_" else None
-    if file_number is not None:
+    if allowed_sections is not None:
+        if wrong := sorted(set(content) - {*allowed_sections, "include", "labels"}):
+            problems.append(f"{path.name}: included from {included_from}, so it may only contain "
+                            f"{' / '.join(e + ':' for e in allowed_sections)} (found {wrong})")
+    elif is_project_file and file_number is not None:
         expected = FILE_NUMBER_SECTION.get(file_number)
         if expected is None:
             problems.append(f"{path.name}: unknown file number {file_number} "
-                            f"(use {', '.join(f'{n}_{s}' for n, s in FILE_NUMBER_SECTION.items())})")
-        elif wrong := sorted(set(content) - {expected, "include"}):
-            problems.append(f"{path.name}: a {file_number}_ file may only contain '{expected}:' "
-                            f"(found {wrong}); move them to the file with their number")
+                            f"(use {', '.join(f'{n}_{s[0]}' for n, s in FILE_NUMBER_SECTION.items())})")
+        elif wrong := sorted(set(content) - {*expected, "include", "labels"}):
+            problems.append(f"{path.name}: a {file_number}_ file may only contain "
+                            f"{' / '.join(e + ':' for e in expected)} (found {wrong}); "
+                            f"move them to the file with their number")
+        else:
+            allowed_sections = expected
     for section in (*SECTIONS, "settings"):
+        if allowed_sections is not None and section not in allowed_sections:
+            continue                                     # reported above
         items = content.get(section) or {}
         if not isinstance(items, dict):
             problems.append(f"{path.name}: '{section}' must be a mapping of names"); continue
@@ -198,14 +232,13 @@ def _read_definition_file(path: Path, collected: dict, already_read: set, proble
     for include in [includes] if isinstance(includes, str) else includes:
         include_path = Path(definitions_root) / include
         if include_path.is_file():
-            found.append(include_path)
+            found.append((include_path, allowed_sections, path.name))
         else:
             problems.append(f"{path.name}: include '{include}' not found ({include_path}); "
-                            f"paths are relative to the definitions folder, e.g. common/TA_T/label_rest.yaml")
+                            f"paths are relative to the definitions folder, e.g. common/PV8450_202405/Base_labels.yaml")
     return found
 def _expand_sequence(items, is_known, where: str, problems: list, parse_item=None) -> list[str]:
     """Expand NAME*n and the string form into a flat list of names.
-
     ['std_cycle*3', 'CC_CHA_C3'] (or 'std_cycle*3 + CC_CHA_C3') → ['std_cycle', 'std_cycle', 'std_cycle', 'CC_CHA_C3']
     A {label: ..., <conditions>} item is handed to parse_item, which returns item keys (see _parse_item);
     without parse_item (chains) such an item is a problem."""
@@ -284,29 +317,73 @@ def _parse_block(raw_block, where: str, allowed_names: set, problems: list) -> l
         else:
             conditions.append((base_column, neighbour, ("equal", _parse_equality(condition))))
     return conditions
-ITEM_KEYS = {"label", "repeat"}
-def _parse_item(item: dict, is_label, where: str, allowed_names: set, problems: list,
+def check_label_columns(block: list, where: str, label_names: dict, allowed: set, problems: list) -> None:
+    """Check conditions on the label columns (base_label / standard_label, also prev.base_label, ...).
+    Parameters
+    ----------
+    block       : parsed block from _parse_block (or. groups are checked too)
+    where       : text for the problem messages
+    label_names : {"base_label": set of base label names, "standard_label": set of standard label names}
+    allowed     : label columns this block may use, e.g. {"base_label"} inside a standard label
+    problems    : list the problems are appended to
+    Example
+    -------
+        standard label CCCV_CHA:  base_label: CHA_UMAX   → fine
+        base label REST:         base_label: REST       → problem (base labels cannot see labels)
+    """
+    for column, neighbour, condition in block:
+        if condition[0] == "any":
+            for sub_block in condition[1]:
+                check_label_columns(sub_block, where, label_names, allowed, problems)
+            continue
+        if column not in label_names:
+            continue
+        shown = f"{neighbour}.{column}" if neighbour else column
+        if column not in allowed:
+            problems.append(f"{where}, {shown}: not allowed here "
+                            f"(base labels: no label columns; standard labels: only base_label)")
+        elif condition[0] != "equal":
+            problems.append(f"{where}, {shown}: use a label name or 'A|B', not a range")
+        else:
+            values = condition[1] if isinstance(condition[1], list) else [condition[1]]
+            if unknown := [str(v) for v in values if str(v) not in label_names[column]]:
+                problems.append(f"{where}, {shown}: {unknown} are not {column}s")
+ITEM_LABEL_KEYS = ("label", "base_label", "standard_label")
+def _parse_item(item: dict, label_names: dict, where: str, allowed_names: set, problems: list,
                 item_conditions: dict) -> list[str]:
-    """Pattern / segment item with conditions:  {label: REST, time_duration_s: [840, 960], repeat: 1}.
+    """Pattern / segment item with conditions, e.g.
+        {base_label: DCH_UMIN, step_phase: CC, repeat: 1}
+        {standard_label: CCCV_STD_CHA_FULL}
+        {label: REST, time_duration_s: [840, 960]}            label = base OR standard label
     Registers the item in item_conditions and returns its key, `repeat` times.
-    Key = "<labels> <json of the raw conditions>", e.g. 'REST [["time_duration_s", [840, 960]]]'.
-    A plain {label: X} (no conditions, one label) → ['X'] * repeat; {label: "A|B"} without conditions
-    is still registered as an item (any of the labels)."""
+    Key = "<label keys and conditions as json>". At least one of label / base_label / standard_label
+    is needed; several of them must all hold. A plain {label: X} (one label, no conditions) → ['X'] * repeat.
+    Parameters
+    ----------
+    label_names : {"label": base | standard | default, "base_label": base | default, "standard_label": standard}
+    """
     raw = {str(k): v for k, v in item.items()}
-    label_value, repeat = raw.pop("label", None), raw.pop("repeat", 1)
-    if label_value is None:
-        problems.append(f"{where}: item {item} needs 'label:'"); return []
-    labels = [v.strip() for v in str(label_value).split("|")]
-    if unknown := [name for name in labels if not is_label(name)]:
-        problems.append(f"{where}: {unknown} are not labels (only labels can have conditions)"); return []
+    repeat = raw.pop("repeat", 1)
+    label_keys = {key: raw.pop(key) for key in ITEM_LABEL_KEYS if key in raw}
+    if not label_keys:
+        problems.append(f"{where}: item {item} needs 'label:', 'base_label:' or 'standard_label:'"); return []
+    checks = []
+    for key, value in label_keys.items():
+        names = [v.strip() for v in str(value).split("|")]
+        if unknown := [name for name in names if name not in label_names[key]]:
+            kind = "labels" if key == "label" else f"{key}s"
+            problems.append(f"{where}: {unknown} are not {kind} (only labels can have conditions)"); return []
+        checks.append((None if key == "label" else key, names))
     if isinstance(repeat, bool) or not isinstance(repeat, int) or repeat < 1:
         problems.append(f"{where}: repeat must be a whole number >= 1"); return []
-    if not raw and len(labels) == 1:
-        return [labels[0]] * repeat
-    display = "|".join(labels)
+    if not raw and len(checks) == 1 and checks[0][0] is None and len(checks[0][1]) == 1:
+        return [checks[0][1][0]] * repeat
+    display = " & ".join("|".join(names) for _, names in checks)
     block = _parse_block(raw, f"{where}, item {display}", allowed_names, problems)
-    key = f"{display} {json.dumps(_for_hash(raw), default=str)}"
-    item_conditions[key] = {"labels": labels, "block": block, "display": display}
+    check_label_columns(block, f"{where}, item {display}", {k: label_names[k] for k in LABEL_COLUMN.values()},
+                        set(LABEL_COLUMN.values()), problems)
+    key = json.dumps(_for_hash({**label_keys, **raw}), default=str)
+    item_conditions[key] = {"label_checks": checks, "block": block, "display": display}
     return [key] * repeat
 def load_definition(definition_name: str, sample_config: dict,
                     definitions_root: Path | str = DEFINITIONS_ROOT) -> dict:
@@ -320,19 +397,21 @@ def load_definition(definition_name: str, sample_config: dict,
     -------
     dict with
       name       : definition_name
-      labels     : {label: [block, ...]} in priority order (first match wins); label descriptions are dropped.
+      base_labels    : {label: [block, ...]} in priority order (first match wins); descriptions are dropped.
+      standard_labels : same for the standard labels (labelled after the base labels, may use base_label)
                    block = [(column, neighbour, condition)], neighbour = None | "this" | "prevN" | "nextN" | "or",
                    condition = ("range", low, high), ("equal", value | [values])
                                  or ("any", [block, ...])  for an or.<name> group (neighbour "or")
       patterns   : {pattern: {"description", "labels": [token, ...]}}
-                   nested patterns expanded; token = label name or item key (see item_conditions)
+                   nested patterns expanded; token = label name (base or standard) or item key (see item_conditions)
       segments   : {segment: {"description", "variants": {variant: [part, ...]}}}
                    part = {"name", "kind": "pattern" | "label", "labels": [token, ...]}
       chains     : {chain: {"description", "variants": {variant: [segment, ...]},
                             "between": set, "between_pairs": {(segment_a, segment_b): set}}}
-      settings   : {"default_label": str,
-                    "merge": {"join_adjacent": set of labels, "bridges": {label: max per merged row | None}}}
-      item_conditions : {item key: {"labels": [label, ...], "block": block, "display": "REST|GAP"}}
+      settings   : {"merge": {"join_adjacent": set of labels, "bridges": {label: max per merged row | None}}}
+      item_conditions : {item key: {"label_checks": [(column, [label, ...]), ...], "block": block,
+                                    "display": "REST|GAP"}}; column = None (base or standard label),
+                                    "base_label" or "standard_label"
                    for pattern / segment items with conditions
       formula_names : scalars for the formulas (from sample_config)
       hash       : md5 of everything above except formula_names (for skip/rerun)
@@ -343,7 +422,7 @@ def load_definition(definition_name: str, sample_config: dict,
     Example
     -------
         definition = load_definition("custom/c48t1_definitions", read_samples()["C48T1_B3"])
-        list(definition["labels"])        # ['INIT_CC_DCH_C3', 'CC_DCH_C3', ...]
+        list(definition["base_labels"])   # ['PULSE_DCH_TIME', 'PULSE_CHA_TIME', ...]
     """
     folder = Path(definitions_root) / definition_name
     if not folder.is_dir():
@@ -359,9 +438,10 @@ def load_definition(definition_name: str, sample_config: dict,
                for inc in _read_definition_file(f, collected, already_read, problems, is_project_file=True,
                                                     definitions_root=definitions_root)]
     while pending:
-        pending = [inc for f in pending
+        pending = [inc for f, allowed, parent in pending
                    for inc in _read_definition_file(f, collected, already_read, problems, is_project_file=False,
-                                                    definitions_root=definitions_root)]
+                                                    definitions_root=definitions_root,
+                                                    allowed_sections=allowed, included_from=parent)]
     logger.debug(f"definition {definition_name}: read {len(already_read)} file(s)")
     try:
         names_for_formulas = formula_names(sample_config)
@@ -369,36 +449,47 @@ def load_definition(definition_name: str, sample_config: dict,
         raise DefinitionError(f"Sample config misses {exc} (needs nominal_capacity, max_volt, min_volt, vbc_volt)")
     allowed_names = set(names_for_formulas)
     settings = dict(SETTINGS_DEFAULT)
-    if unknown := set(collected["settings"]) - set(SETTINGS_DEFAULT):
+    if "default_label" in collected["settings"]:
+        problems.append(f"settings: default_label is no longer a setting (a step without a base label always gets '{NO_LABEL}'); "
+                        f"remove it")
+    if unknown := set(collected["settings"]) - set(SETTINGS_DEFAULT) - {"default_label"}:
         problems.append(f"settings: unknown key(s) {sorted(unknown)} (allowed: {sorted(SETTINGS_DEFAULT)})")
     settings.update({k: v for k, v in collected["settings"].items() if k in SETTINGS_DEFAULT})
-    default_label = settings["default_label"] = str(settings["default_label"])
     for i, level_a in enumerate(SECTIONS):
         for level_b in SECTIONS[i + 1:]:
             for name in sorted(set(collected[level_a]) & set(collected[level_b])):
                 problems.append(f"name '{name}' is used as {level_a[:-1]} and as {level_b[:-1]}")
-    if default_label in collected["labels"]:
-        problems.append(f"default_label '{default_label}' must not also be a defined label")
-    labels = {}
-    for label_name, label_value in collected["labels"].items():
-        raw_blocks = label_value if isinstance(label_value, list) else [label_value]
-        blocks = []
-        for block_number, raw_block in enumerate(raw_blocks, start=1):
-            where = f"label {label_name}" + (f" (block {block_number})" if len(raw_blocks) > 1 else "")
-            if not isinstance(raw_block, dict) or not raw_block:
-                problems.append(f"{where}: must be 'column: condition' lines"); continue
-            conditions = _parse_block(raw_block, where, allowed_names, problems)
-            if conditions:
-                blocks.append(conditions)
-        if blocks:
-            labels[label_name] = blocks
-        else:
-            problems.append(f"label {label_name}: has no conditions")
-    known_labels = set(collected["labels"]) | {default_label}
+    if NO_LABEL in collected["base_labels"] or NO_LABEL in collected["standard_labels"]:
+        problems.append(f"'{NO_LABEL}' is reserved (base label of steps that fit no base label); "
+                        f"do not define it as a label")
+    base_names = set(collected["base_labels"]) | {NO_LABEL}
+    standard_names = set(collected["standard_labels"])
+    label_column_names = {"base_label": base_names, "standard_label": standard_names}
+    usable_label_columns = {"base_labels": set(), "standard_labels": {"base_label"}}
+    compiled_labels = {}
+    for section in LABEL_SECTIONS:
+        compiled_labels[section] = {}
+        for label_name, label_value in collected[section].items():
+            raw_blocks = label_value if isinstance(label_value, list) else [label_value]
+            blocks = []
+            for block_number, raw_block in enumerate(raw_blocks, start=1):
+                where = f"{section[:-1]} {label_name}" + (f" (block {block_number})" if len(raw_blocks) > 1 else "")
+                if not isinstance(raw_block, dict) or not raw_block:
+                    problems.append(f"{where}: must be 'column: condition' lines"); continue
+                conditions = _parse_block(raw_block, where, allowed_names, problems)
+                check_label_columns(conditions, where, label_column_names, usable_label_columns[section], problems)
+                if conditions:
+                    blocks.append(conditions)
+            if blocks:
+                compiled_labels[section][label_name] = blocks
+            else:
+                problems.append(f"{section[:-1]} {label_name}: has no conditions")
+    known_labels = base_names | standard_names
     merge = settings["merge"] or {}
     item_conditions: dict = {}
+    item_label_names = {"label": known_labels, **label_column_names}
     def parse_item(item, where):
-        return _parse_item(item, lambda n: n in known_labels, where, allowed_names, problems, item_conditions)
+        return _parse_item(item, item_label_names, where, allowed_names, problems, item_conditions)
     if not isinstance(merge, dict):
         problems.append("settings: merge must be a mapping (join_adjacent:, bridges:)"); merge = {}
     if unknown := set(merge) - MERGE_KEYS:
@@ -417,8 +508,8 @@ def load_definition(definition_name: str, sample_config: dict,
         if limit is not None and (isinstance(limit, bool) or not isinstance(limit, int) or limit < 1):
             problems.append(f"settings merge bridges {bridge}: limit must be a whole number >= 1 or null"); continue
         parsed_bridges[str(bridge)] = limit
-    for label_name in sorted((join_adjacent | set(parsed_bridges)) - set(collected["labels"])):
-        problems.append(f"settings merge: label '{label_name}' is not defined")
+    for label_name in sorted((join_adjacent | set(parsed_bridges)) - set(collected["base_labels"])):
+        problems.append(f"settings merge: '{label_name}' is not a base label (merge runs on base labels only)")
     for label_name in sorted(join_adjacent & set(parsed_bridges)):
         problems.append(f"settings merge: '{label_name}' cannot be in join_adjacent and bridges")
     settings["merge"] = {"join_adjacent": join_adjacent, "bridges": parsed_bridges}
@@ -515,12 +606,12 @@ def load_definition(definition_name: str, sample_config: dict,
     if problems:
         raise DefinitionError(f"Definition '{definition_name}' has {len(problems)} problem(s):\n  - "
                               + "\n  - ".join(problems))
-    definition = {"name": definition_name, "labels": labels, "patterns": patterns, "segments": segments,
+    definition = {"name": definition_name, **compiled_labels, "patterns": patterns, "segments": segments,
                   "chains": chains, "settings": settings, "item_conditions": item_conditions,
                   "formula_names": names_for_formulas}
     definition["hash"] = hashlib.md5(json.dumps(
         _for_hash({k: v for k, v in definition.items() if k != "formula_names"})).encode()).hexdigest()
-    logger.debug(f"definition {definition_name}: {len(labels)} labels, {len(patterns)} patterns, "
+    logger.debug(f"definition {definition_name}: {len(compiled_labels['base_labels'])} base labels, "
+                 f"{len(compiled_labels['standard_labels'])} standard labels, {len(patterns)} patterns, "
                  f"{len(segments)} segments, {len(chains)} chains")
     return copy.deepcopy(definition)
-

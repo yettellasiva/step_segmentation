@@ -2,36 +2,28 @@
 chains.py
 ---------
 Find chains: ordered segments (CH_01: INIT_RPT + RPT*3).
-
     chain_rows = find_chains(labeled_steps, segment_rows, definition)
-
-Between two consecutive segments only the labels in `between` may appear (none listed =
+Between two consecutive segments only the labels in `between` may appear; a step fits if its
+base_label or its standard_label is listed (none listed =
 the segments must be directly adjacent). `between_pairs: {INIT_RPT>RPT: [REST]}` replaces
 the list for that one pair. Each next segment is the first match of that segment after the
 previous one; if the gap does not fit, the variant fails at this start (no later match is tried).
 Variants are tried per location (the first that fits wins); matches of one chain never overlap each other.
-
 Each instance gives one '(whole)' row plus one row per segment part; part_variant /
 part_instance point to the matching segment row of find_segments.
 """
 from __future__ import annotations
-
 import logging
-
 import pandas as pd
-
+from .labeling import step_label_sets
 logger = logging.getLogger(__name__)
-
-
 def find_chains(labeled_steps: pd.DataFrame, segment_rows: list[dict], definition: dict) -> list[dict]:
     """Find all instances of every chain of the definition.
-
     Parameters
     ----------
-    labeled_steps : step table with column 'label' (result of label_steps)
+    labeled_steps : merged step table with 'base_label' and 'standard_label' (see segment_cell)
     segment_rows  : result of find_segments (only the '(whole)' rows are used)
     definition    : result of load_definition (uses 'chains')
-
     Returns
     -------
     Dicts with level="chain", name, variant, instance, part, part_index, part_kind,
@@ -40,19 +32,17 @@ def find_chains(labeled_steps: pd.DataFrame, segment_rows: list[dict], definitio
       per segment (part = segment name, part_kind="segment",
       part_variant / part_instance = that segment's variant / instance).
     Positions are rows of `labeled_steps` (the merged table), end inclusive.
-
     Example
     -------
         segment_rows = find_segments(labeled_steps, definition)
         chain_rows = find_chains(labeled_steps, segment_rows, definition)
     """
-    labels = list(labeled_steps["label"])
+    labels = step_label_sets(labeled_steps)
     segment_instances = sorted(
         ({"name": r["name"], "variant": r["variant"], "instance": r["instance"],
           "start": r["step_pos_start"], "end": r["step_pos_end"]}
          for r in segment_rows if r["part"] == "(whole)"),
         key=lambda s: (s["start"], s["end"]))
-
     def build_chain(segment_sequence, first_segment, between, between_pairs):
         """Greedy: each next segment = first instance of that name after the previous one,
         with only allowed labels in the gap. None if the sequence cannot be completed."""
@@ -64,12 +54,11 @@ def find_chains(labeled_steps: pd.DataFrame, segment_rows: list[dict], definitio
             if following is None:
                 return None
             allowed = between_pairs.get((previous["name"], segment_name), between)
-            labels_in_gap = set(labels[previous["end"] + 1:following["start"]])
-            if not labels_in_gap <= allowed:
+            gap = labels[previous["end"] + 1:following["start"]]
+            if not all(any(label in allowed for label in step) for step in gap):
                 return None
             chain.append(following)
         return chain
-
     rows = []
     for chain_name, chain_definition in definition["chains"].items():
         last_end, instance = -1, 0

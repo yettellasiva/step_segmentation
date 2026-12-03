@@ -1,0 +1,30 @@
+# ========================================================================================
+# 04 SEGMENTS – whole tests (RPT, capacity check, ...) built from patterns and labels
+# ========================================================================================
+# HOW IT RUNS
+#   • left → right; at each step the variants are tried IN THE ORDER WRITTEN; the first that fits
+#     is recorded and the search continues behind it (no backtracking)
+#     → LIST THE LONGEST / MOST COMPLETE VARIANT FIRST
+#   • output: one "(whole)" row per match + one row per part (std_cycle*3 = parts 0, 1, 2)
+# ITEMS       patterns, labels, NAME*n, label items with conditions (as in 03_patterns)
+# RULES
+#   • a segment cannot contain segments
+#   • name variants by content (3STD_4PULSE) so the output says which one matched
+#   • short form NAME: [ items ] = one variant named like the segment
+# THIS FILE   project definition. include: [common/...] pulls in shared segments
+#             (path relative to definitions/). Own items are checked first; same name = replaces
+#             the shared one. Only `segments:` and `include:` allowed here.
+# EXAMPLE
+#   STD_CAP_CHECK:
+#     description: 3 or 4 standard cycles
+#     variants:
+#       4_CYC: [ std_cycle*4 ]          # longest first
+#       3_CYC: [ std_cycle*3 ]
+# CHECK       python -c "from seg import read_samples, load_definition; s=read_samples()['C48T1_B3']; load_definition(s['definition'], s)"
+#             reports every problem at once (column names are NOT checked – see §6)
+# MORE        docs/definitions_guideline.md  §11 segments
+# ========================================================================================
+
+include: [common/PV8450_202405/04_segments.yaml]
+
+segments: {}

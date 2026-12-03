@@ -2,7 +2,8 @@
 
 For an engineer or AI continuing this work. The **README** explains how to use the tool; this file explains
 **why it is built this way, how the code is organised, what is settled, and what is still open**.
-Read this first, then the README, then `docs/labelling_guideline.md`.
+Read this first, then `docs/definitions_guideline.md` (how to write definitions; the single reference for
+agents), then the README (quick start for people).
 
 > Status: written 2026-11-23. Statements marked **[verified]** were run against the repo.
 > **[assumed]** means inferred from conversation and not yet checked against real data. **[open]** means undecided.
@@ -15,8 +16,10 @@ Read this first, then the README, then `docs/labelling_guideline.md`.
 - **What it does:** takes the step-features CSV that **TB_CPA_Evaluate** writes per cell
   (`<base_path>/04_Evaluated_Data/<cell_id>/<cell_id>_step_features.csv`) and finds known test structures in it:
   RPT campaigns, C/3 capacity cycles, DCIR pulse blocks, storage breaks.
-- **Output:** `<cell_id>_segments.csv`, one row per detected pattern / segment / chain and per part, with step
-  ranges and raw-data row ranges (`row_start:row_end` into the processed parquet).
+- **Output:** `<cell_id>_segments.parquet`, one row per original step: all step features + `base_label`,
+  `standard_label`, `merge_group`, `bridged` and `|`-joined detection tags in `pattern` / `segment` / `chain`;
+  rerun fingerprint in its schema metadata. `detection_ranges` turns the tags into one row per detection with
+  raw-data row ranges (`row_start:row_end` into the processed parquet). Runs daily via `run_seg_scheduler.py`.
 - **Why:** KPIs (capacity, DCIR, …) will be computed per detected segment. KPIs are **not** part of v2 yet.
 - **Related repos:** TB_CPA_Evaluate (produces the step features), TB_CPA_KPIs (consumes segments, being
   reworked so that it stops recomputing what Evaluate already stores, e.g. `Q_std`, SOC, throughput).
@@ -31,16 +34,18 @@ Read this first, then the README, then `docs/labelling_guideline.md`.
 
 ```
 step_features.csv
-  │ check_step_table        needs step_id, row_start, row_end, eval_version >= 2.0
-  │ label_steps   (pass 1)  every step gets ONE label; first matching label wins
-  │ merge_steps             join split steps; bridges (spikes) are dropped from the values
-  │ label_steps   (pass 2)  same labels on the merged table
+  │ check_step_table        needs step_id_calc, row_start, row_end, eval_version >= 4.0
+  │ label_steps base   (pass 1)  every step gets ONE base label; first matching label wins
+  │ merge_steps                  join split steps (base labels only); bridges are dropped from the values
+  │ label_steps base   (pass 2)  same base labels on the merged table
+  │ label_steps standard         ONE standard label (or '') on the merged table; may use base_label
   │ item_condition_masks    conditions of pattern/segment items, evaluated on the merged table
   │ find_patterns           every pattern, searched on its own
   │ find_segments           every segment (variants), matched on the label sequence
   │ find_chains             ordered segments with allowed `between` labels
   ▼ positions mapped back to the ORIGINAL step file (orig_pos_start / orig_pos_end)
-<cell_id>_segments.csv
+  │ steps_with_labels       labels + detection tags per original step
+<cell_id>_segments.parquet
 ```
 
 ### 2.2 Modules (`seg/`)
@@ -64,7 +69,7 @@ Entry script: `run_segmentation.py` (settings at the top). Config: `samples.yaml
 ```
 {"name", "labels", "patterns", "segments", "chains", "settings", "item_conditions", "formula_names", "hash", ...}
 
-labels[name]          = {"description", "blocks": [ [ (column, neighbour, condition), ... ], ... ]}
+base_labels[name]     = [ [ (column, neighbour, condition), ... ], ... ]      # blocks; same for standard_labels
                         blocks are OR-ed; conditions inside a block are AND-ed
 condition             = ("range", low, high) | ("equal", value | [values]) | ("any", [block, ...])   # or.<name> group
 neighbour             = None | "prev" | "next" | "or"
@@ -72,18 +77,20 @@ patterns[name]        = {"description", "labels": [token, ...]}        # nested 
 segments[name]        = {"description", "variants": {variant: [ {"name", "kind", "labels": [token, ...]}, ... ]}}
 chains[name]          = {"description", "variants": {variant: [segment, ...]}, "between": set, "between_pairs": {(a, b): set}}
 settings["merge"]     = {"join_adjacent": set, "bridges": {label: max_per_merged_row | None}}
-item_conditions[key]  = {"labels": [...], "block": [...], "display": "REST"}
+item_conditions[key]  = {"label_checks": [(None | "base_label" | "standard_label", [names])], "block": [...], "display": "REST"}
 ```
 
 A **token** in a pattern / segment is either a plain label name or an **item key** (a string
 `"<labels> <json of the raw conditions>"`) that points into `item_conditions`. `match_variants` checks a plain token
-by label equality and an item key by a precomputed boolean mask from `item_condition_masks`.
+by "token is the step's base_label or standard_label" (`step_label_sets`) and an item key by a precomputed
+boolean mask from `item_condition_masks`.
 
 ### 2.4 Positions
 
 Matching runs on the **merged** table. Before writing output, `segment_cell` translates `step_pos_*` through
 `orig_pos_start` / `orig_pos_end` into the **original** step file and looks up `step_id_*` and `row_*` there.
-So all positions in `segments.csv` refer to the original file, while `_steps_labeled.csv` holds the merged table.
+So all positions in the output refer to the original file; `_segments.parquet` has one row per original step
+(labels taken from the merged row it belongs to, see `merge_group`).
 
 ---
 
@@ -112,6 +119,13 @@ Each entry: decision, reason, and what was rejected. Do not reverse these withou
 | D17 | **Skip/rerun fingerprint:** step file name + mtime, definition hash (including includes, merge settings, item conditions), sample hash (except `base_path`), `SEG_V2_VERSION` | Thousands of cells; must be resumable and must rerun when logic changes | Always rerun |
 | D18 | **Rename `tol` → `temp_tol`** (formula name) | Clarity. `samples.yaml` key stays `temp_threshold` | – |
 | D19 | **Naming scheme** `<MODE>_<DIRECTION>_<RATE>[_<VARIANT>]` (`CC_DCH_C3`, `CC_CHA_C3_PARTIAL`, `INIT_CC_DCH_C3`) | Consistency across files | Old names (`DCH_C3_CC`, `CHA_C3_CC`, `RELAX`) |
+| D21 | **Two labelling steps: `base_labels` then `standard_labels`** (columns `base_label`, `standard_label`). Amends D1: one label *per labelling step* | Base labels stay shared and physical; standard (test-procedure) meaning (C-rate, phase, temperature) is added on top without copying base conditions. Standard labels can use `base_label` (also of neighbours) as an equality condition | Multi-label steps; one big label list |
+| D22 | **Merge uses base labels only**; standard labels run once, on the merged table | Merge must not depend on standard-label definitions; saves a pass | Standard labels in pass 1 |
+| D23 | **Plain name in patterns / segments / `between` = base OR standard label**; items choose with `base_label:` / `standard_label:` / `label:` (either) | The user's syntax; one name space, so a name is never ambiguous | Separate name spaces |
+| D25 | **Label files split: `01_base_labels.yaml`, `02_standard_labels.yaml`**; patterns/segments/chains become 03/04/05; second step named *standard* (was *project*) | One file per labelling step; base file includes / overrides the shared PV 8450 base labels | Both sections in one `01_labels.yaml` |
+| D26 | **`NO_LABEL` is fixed** (`definitions.NO_LABEL`), no longer `settings.default_label`; reserved name; base label never blank. `default_label` in settings = load error | One meaning everywhere; no blank / `None` base labels | Configurable default label |
+| D27 | **One guideline for definitions** (`docs/definitions_guideline.md`), standalone so an agent reads one file; README = quick start. Included files may only hold the section(s) of the file that includes them | One source; no drift between docs; base and standard labels stay separate | Separate docs per level; README as syntax reference |
+| D24 | **A name is a base label or a standard label, not both**; old `labels:` key is a load error with a rename hint; no standard label = `''` | Unambiguous plain names; `NO_LABEL` keeps meaning "no base label" | Default standard label `NO_LABEL` (would make `NO_LABEL` match almost every step) |
 | D20 | **Patterns and segments are searched independently**, so results overlap by design (`RPT` inside `INIT_RPT`) | Filter by `name` in the output | Exclusive assignment |
 
 Superseded: the idea of making `join_adjacent` join **different** rest-duration labels (`REST`, `REST_15MIN`) was
@@ -134,20 +148,19 @@ dropped once D9 made duration labels unnecessary. `join_adjacent` still joins on
    pattern's sequence instead of the segment's `items`; the chain loop contained pasted segment code and lost its
    variant loop. A corrected `definitions.py` was delivered; **it must be applied** and re-tested. The chain-loop
    rewrite was reconstructed from the sample code that was visible, so compare it with the original.
-2. **`02_patterns.yaml`, `03_segments.yaml`, `04_chains.yaml` still use the old names:**
+2. **`03_patterns.yaml`, `04_segments.yaml`, `05_chains.yaml` still use the old names:**
    `INIT_DCH`, `RELAX`, `CHA_C3_CC`, `DCH_C3_CC`, `DCH_C3_CC_PARTIAL`, `DCH_Pulse_18s_1.5C`, `CHA_Pulse_18s_1.5C`.
    Loading reports 18 problems. Map: `INIT_DCH → INIT_CC_DCH_C3`, `RELAX → REST`,
    `CHA_C3_CC → CC_CHA_C3`, `DCH_C3_CC → CC_DCH_C3`, `DCH_C3_CC_PARTIAL → CC_DCH_C3_PARTIAL`.
 3. **No pulse labels exist.** The `pulse` pattern needs `DCH_Pulse_18s_1.5C` / `CHA_Pulse_18s_1.5C` equivalents.
 4. **`custom/c25t1_definitions` does not exist**, but two samples in `samples.yaml` point to it.
-5. **Stale text:** header comments in `02_patterns.yaml` and `03_segments.yaml` still describe `collapse`;
-   `docs/labelling_guideline.md` §2 folder tree is outdated (`common/TA_T/…`, `label_spike.yaml`) and does not
-   yet cover merge or item conditions.
+5. **Not verified:** the column list in `docs/definitions_guideline.md` §6 is taken from the step-features column
+   guide, not from a real file header (§6.7 placeholder).
 6. `label_rest.yaml` uses the group name `or.current_adjacent`; the preferred name is `or.neighbour_modes`.
    Cosmetic.
 
 ### Version
-`SEG_V2_VERSION = "2.1"` in `seg/run.py`. Bump it after every change to matching or merge logic, otherwise cells
+`SEG_V2_VERSION = "3.0"` in `seg/run.py`. Bump it after every change to matching or merge logic, otherwise cells
 with `SKIP_RERUN = True` are skipped.
 
 ---
@@ -184,9 +197,9 @@ with `SKIP_RERUN = True` are skipped.
 
 | Task | Where |
 |---|---|
-| Add / rename a formula name (`cap`, `temp_tol`, …) | `formula_names()` in `seg/definitions.py`, then every YAML using it, README §2 / §4, guideline |
+| Add / rename a formula name (`cap`, `temp_tol`, …) | `formula_names()` in `seg/definitions.py`, then every YAML using it, README §2, guideline §5 |
 | Add a formula function | `FORMULA_FUNCTIONS` in `seg/definitions.py` |
-| Change how merged columns are combined, or add a rule | `COLUMN_RULES` in `seg/merge.py` (first matching rule wins). Watch the warning `merge: no combine rule for [...]` after a run |
+| Change how merged columns are combined, or add a rule | `COLUMN_RULES` in `seg/merge.py` (first matching rule wins; update guideline §7.3). Watch the warning `merge: no combine rule for [...]` after a run |
 | Change the time-based column naming | `ELAPSED_PATTERN` in `seg/merge.py` |
 | Change `mode` column name or duration column | `MODE_COLUMN`, `DURATION_COLUMN` in `seg/merge.py` |
 | Change what a step table must contain | `REQUIRED_STEP_COLUMNS`, `check_step_table` in `seg/run.py` |
@@ -194,11 +207,11 @@ with `SKIP_RERUN = True` are skipped.
 | Add a condition type | `_parse_block` (compile) and `condition_mask` (evaluate); `("any", …)` shows how a composite is handled |
 | Change pattern / segment matching | `match_variants` in `seg/patterns.py` (shared by patterns and segments) |
 | Change chain matching | `seg/chains.py` |
-| Change output columns | `DETECTION_COLUMNS` and `segment_cell` in `seg/run.py`; README §9 |
-| Add a new label | `definitions/common/TA_T/…` (shared) or the project's `01_labels.yaml`; follow `docs/labelling_guideline.md`; update patterns |
+| Change output columns | `steps_with_labels` / `detection_ranges` in `seg/run.py`; guideline §16.1, README §4 |
+| Add a new label | `definitions/common/PV8450_202405/01_base_labels.yaml` (shared) or the project's `01_base_labels.yaml` / `02_standard_labels.yaml`; follow `docs/definitions_guideline.md`; update patterns |
 
 After any logic change: bump `SEG_V2_VERSION`, run `load_definition` for every definition folder, run one cell with
-`EXPORT_LABELS = True`, `SKIP_RERUN = False`, then check `NO_LABEL` share, merge columns and warnings.
+`SKIP_RERUN = False`, then check `NO_LABEL` share, merge columns and warnings.
 
 ---
 
@@ -206,9 +219,8 @@ After any logic change: bump `SEG_V2_VERSION`, run `load_definition` for every d
 
 | File | Purpose |
 |---|---|
-| `README.md` | User documentation: usage, YAML syntax, output files, troubleshooting |
-| `docs/labelling_guideline.md` | How to write labels: syntax, design rules, naming, checklist. **Needs updating** for merge, item conditions and the new folder layout |
-| Label-review agent instructions | A drafted agent prompt (not stored in the repo) that reviews and drafts labels using the guideline and the step-features column list. It relies on the guideline being current and on the real step-features header being pasted in (A2) |
+| `README.md` | Short quick start for people: run settings, samples, output files, skip/rerun, functions |
+| `docs/definitions_guideline.md` | **Single file for writing definitions** (agents and people): agent rules, syntax, step-feature columns, merge, base / standard labels, patterns, segments, chains, naming, workflow, validation, worked example, checklists, troubleshooting. Replaces `labelling_guideline.md`, `segment_definitions_agent.md`, `step_features_columns.md` and `step-features column guide.txt` |
 
 ---
 
@@ -235,12 +247,12 @@ After any logic change: bump `SEG_V2_VERSION`, run `load_definition` for every d
 ## 9. Suggested next steps
 
 1. Apply the corrected `seg/definitions.py`; run `load_definition` for `custom/c48t1_definitions`.
-2. Paste the real step-features header into the review-agent prompt and check A1–A3 against it. Do this first,
+2. Paste the real step-features header into `docs/definitions_guideline.md` §6.7 and check A1–A3 and §6 against it. Do this first,
    because everything else depends on `mode` and the column names.
-3. Update `02_patterns.yaml`, `03_segments.yaml`, `04_chains.yaml` to the new label names; add pulse labels.
+3. Update `03_patterns.yaml`, `04_segments.yaml`, `05_chains.yaml` to the new label names; add pulse labels.
 4. Create `custom/c25t1_definitions` or point those samples to an existing definition.
-5. Run one real cell with `EXPORT_LABELS = True`; read `_steps_labeled.csv` (`label`, `n_merged`, `n_bridged`) and the
+5. Run one real cell; read `_segments.parquet` (`base_label`, `standard_label`, `merge_group`, `bridged`, tags) and the
    warnings; decide A6–A10.
-6. Update `docs/labelling_guideline.md` (merge, item conditions, folder tree).
+6. Keep `docs/definitions_guideline.md` in line with every syntax or behaviour change.
 7. Add `tests/` with the synthetic cell as a regression fixture (A12).
 8. Then: KPIs per detected segment.

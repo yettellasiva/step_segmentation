@@ -47,7 +47,7 @@ patterns:
 
   init_std_cycle:
     description: PV 8450 - initial standard cycle
-    skip: []                # labels allowed between two items; empty = none
+    skip: [SHORT_GAP_IN_REST]                # labels allowed between two items; empty = none
     sequence:
       - CC_INIT_STD_DCH_UMIN
       - { base_label: REST, time_duration_s: [ 29*60, 31*60 ] }  # 30±1 min
@@ -56,7 +56,7 @@ patterns:
 
   std_cycle:
     description: PV 8450 standard cycle - standard discharge, 30 min rest, standard charge, 30 min rest
-    skip: []                # labels allowed between two items; empty = none
+    skip: [SHORT_GAP_IN_REST]                # labels allowed between two items; empty = none
     sequence:
       - CC_STD_DCH_UMIN
       - { base_label: REST, time_duration_s: [ 29*60, 31*60 ] }  # 30±1 min
@@ -69,7 +69,7 @@ patterns:
 
   rpt_pulse_block:
     description: PV 8450 RPT pulse block - 18 s discharge, 300 s rest, 18 s charge, 300 s rest
-    skip: []                # labels allowed between two items; empty = none
+    skip: [SHORT_GAP_IN_REST]                # labels allowed between two items; empty = none
     sequence:
       - CC_PULSE_DCH_RPT
       - { base_label: REST, time_duration_s: [ 295, 305 ] }  # 300±5 s
@@ -81,7 +81,7 @@ patterns:
   #########################################
   soc_set:
     description: PV 8450 SOC setting discharge, then its rest
-    skip: []                # labels allowed between two items; empty = none
+    skip: [SHORT_GAP_IN_REST]                # labels allowed between two items; empty = none
     sequence:
       - { standard_label: "CC_DCH_SOC_SET|CCCV_DCH_SOC_SET" }
       - { base_label: "REST|GAP", time_duration_s: [ 29*60, 12*3600 ] }

@@ -31,7 +31,7 @@ segments:
 
   RPT:
     description: PV 8450 Reference Parameter Test
-    skip: []                # labels allowed between two parts; empty = none
+    skip: [SHORT_GAP_IN_REST]                # labels allowed between two parts; empty = none
     variants:
       4STD_4PULSE:
         - std_cycle*4
@@ -67,7 +67,7 @@ segments:
 
   STD_CAP_CHECK:
     description: PV 8450 - 3x std cycles
-    skip: []                # labels allowed between two parts; empty = none
+    skip: [SHORT_GAP_IN_REST]                # labels allowed between two parts; empty = none
     variants:
       4_CYC:
         - std_cycle*4
@@ -76,7 +76,7 @@ segments:
 
   INIT_STD_CYCLE:
     description: Initial standard discharge + 30min rest + standard charge + 30min  rest
-    skip: []                # labels allowed between two parts; empty = none
+    skip: [SHORT_GAP_IN_REST]                # labels allowed between two parts; empty = none
     variants:
       INIT_STD_CYCLE:
         - init_std_cycle

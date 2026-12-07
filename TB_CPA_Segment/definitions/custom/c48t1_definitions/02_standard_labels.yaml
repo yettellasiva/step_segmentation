@@ -43,8 +43,11 @@
 include: [common/PV8450_202405/02_standard_labels.yaml]
 
 standard_labels:
+  SHORT_GAP_IN_REST:
+    description: override the common label with 48h
+    mode: GAP
+    prev.mode: REST
+    next.mode: REST
+    time_duration_s: [ 0, 3605*48 ]
 
-  SHORT_GAP_1H:
-    description: maximum of 1h gap
-    base_label: GAP
-    time_duration_s: [ 0, 61*60 ]
+

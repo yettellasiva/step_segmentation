@@ -31,11 +31,11 @@ chains:
     variants:
       V1: [ INIT_STD_CYCLE, RPT ]
     skip:
-      - SHORT_GAP_1H
+      - SHORT_GAP_IN_REST
 
   INIT_CAP_CHECK:
     description: Initial standard capacity check
     variants:
       V1: [ INIT_STD_CYCLE, STD_CAP_CHECK ]
     skip:
-      - SHORT_GAP_1H
+      - SHORT_GAP_IN_REST

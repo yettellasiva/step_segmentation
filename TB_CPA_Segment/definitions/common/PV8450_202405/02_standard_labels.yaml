@@ -168,3 +168,10 @@ standard_labels:
     description: Storage break ~112 days, tolerance +4/-2 days
     base_label: GAP
     time_duration_s: [ 3600*24*110, 3600*24*116 ]
+
+  SHORT_GAP_IN_REST:
+    description: Data gap inside a rest upto 1h - to ignore
+    mode: GAP
+    prev.mode: REST
+    next.mode: REST
+    time_duration_s: [ 0, 3605*1 ]

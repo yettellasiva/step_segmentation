@@ -17,7 +17,7 @@ import pandas as pd
 
 from .step_features import _ELAPSED_MAIN, _MAIN_SIGNAL_COLS
 
-EVAL_STEPS_VERSION = "4.1"          # bump on any logic/param change → triggers rerun downstream
+EVAL_STEPS_VERSION = "4.2"          # bump on any logic/param change → triggers rerun downstream
 _TOT_COLS = ("Q_Tot_Cha_calc", "Q_Tot_Dch_calc", "E_Tot_Cha_calc", "E_Tot_Dch_calc")
 
 ENRICH_DEFAULTS = dict(

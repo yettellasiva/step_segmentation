@@ -14,6 +14,10 @@ Reference      : every standard discharge from the N_STD_CYCLE-th of a block on;
 Q_std holds from its reference step until the next reference; steps before the
 first reference take the first value. Matching is by Step_id_calc.
 SOC_dch_reset [%] = 100 · Capacity_Ah / Q_std
+SOC_PV [%]        : from Q_Ah_cap, anchored at 0 % (end of Q_std reference discharges)
+                    and 100 % (end of charge); see compute_soc_pv. Before a segment's
+                    first anchor it continues from the previous segment and is only
+                    back-referenced if it would leave SOC_PV_VALID_RANGE.
 """
 import logging
 
@@ -42,6 +46,7 @@ COL_QSTD, COL_SOC   = "Q_std", "SOC_dch_reset"
 
 PV_FULL_C_RATE      = 1 / 20
 PV_FULL_I_FACTOR    = 1.01
+SOC_PV_VALID_RANGE  = (-5.0, 105.0)  # % — pre-anchor stretch outside this is back-referenced
 COL_SOC_PV          = "SOC_PV"
 
 def q_std_params() -> dict:
@@ -50,7 +55,8 @@ def q_std_params() -> dict:
                 v_empty_tol_V=V_EMPTY_TOL_V, min_dch_fraction=MIN_DCH_FRACTION,
                 std_rest_s=list(STD_REST_S) if STD_REST_S else None,
                 block_break_pause_s=BLOCK_BREAK_PAUSE_S,
-                pv_full_c_rate=PV_FULL_C_RATE, pv_full_i_factor=PV_FULL_I_FACTOR)
+                pv_full_c_rate=PV_FULL_C_RATE, pv_full_i_factor=PV_FULL_I_FACTOR,
+                soc_pv_valid_range=list(SOC_PV_VALID_RANGE) if SOC_PV_VALID_RANGE else None)
 
 
 # ---------------------------------------------------------------- helpers ---
@@ -166,13 +172,18 @@ def compute_soc_pv(df, q_steps, nominal_capacity, v_max, carry=True):
     Fallback (0 %): in break-segments with neither anchor type, the first
               Cap_anchor (full-discharge event of correct_capacity) is used.
     Between anchors: SOC_PV = SOC_anchor + 100 · ΔQ / Q_std (Q_std of each row).
-    Breaks (Time_gap / Cap_jump_unexplained), back-referencing and carry-over as in
-    correct_capacity. NaN where Q_std is NaN.
+    Breaks (Time_gap / Cap_jump_unexplained) start a new segment. Rows before a
+    segment's first anchor continue forward from the previous segment (delta across
+    the break = 0); only if that stretch leaves SOC_PV_VALID_RANGE, or for the first
+    segment of the file, is the whole stretch back-referenced to the anchor.
+    Segments without any anchor: carry-over as in correct_capacity.
+    SOC_PV_backref marks back-referenced rows. NaN where Q_std is NaN.
     """
     q_std = df[COL_QSTD].to_numpy(float)
     if df.empty or not np.isfinite(q_std).any():
         df[COL_SOC_PV] = np.float32(np.nan)
         df["SOC_PV_anchor"] = False
+        df["SOC_PV_backref"] = False
         return df
     step = df[COL_STEP].to_numpy()
     is_last = np.r_[step[1:] != step[:-1], True]
@@ -189,9 +200,11 @@ def compute_soc_pv(df, q_steps, nominal_capacity, v_max, carry=True):
     ev_zero = ev_zero | ev_fb
     Q = df[COL_Q].to_numpy(float)
     S = np.cumsum(np.nan_to_num(100 * np.diff(Q, prepend=Q[0]) / q_std))
-    soc = rereference(S, brk, ev_zero | ev_full, np.where(ev_full, 100.0, 0.0), carry)
+    soc, backref = rereference(S, brk, ev_zero | ev_full, np.where(ev_full, 100.0, 0.0),
+                               carry, valid_range=SOC_PV_VALID_RANGE, return_backref=True)
     df[COL_SOC_PV] = np.where(np.isfinite(q_std), soc, np.nan).astype("float32")
     df["SOC_PV_anchor"] = ev_zero | ev_full
+    df["SOC_PV_backref"] = backref
     return df
 
 

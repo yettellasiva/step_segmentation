@@ -575,7 +575,8 @@ def plot_capacity_correction(df, title="Capacity correction (debug)", time_col="
 
     Rows: voltage + events | capacity-step method raw vs corrected |
                     current-integration method raw vs corrected | SOC_dch_reset + SOC_PV (with anchors).
-    Shading: gold = back-referenced (Q_backref), grey = no anchor (Capacity_Ah is NaN).
+    Shading: gold = back-referenced (Q_backref), grey = no anchor in own segment (Q_valid False:
+    Capacity_Ah carried over from the neighbouring segment, or NaN).
     Markers: purple star + dashed line = end of a Q_std reference step (Q_std reset).
     """
     x = df[time_col].to_numpy(np.float64) * 1000                 # epoch ms, date axis

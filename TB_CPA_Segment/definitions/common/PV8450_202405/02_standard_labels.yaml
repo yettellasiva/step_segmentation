@@ -1,0 +1,170 @@
+# ========================================================================================
+# 02 STANDARD LABELS – WHICH test-procedure step is this?              (column standard_label)
+# ========================================================================================
+# HOW IT RUNS
+#   • at most ONE per step: checked top → down, FIRST match wins, none = empty (normal)
+#   • runs once, on the merged steps, after the base labels; not used by merge
+# RULES
+#   • start every label with base_label: X  (also prev.base_label / next2.base_label; names or
+#     "A|B" only) – then add only what refines it: C-rate, phase, temperature, cut-off, SOC
+#   • cannot use standard_label; a name is a base OR a standard label, never both
+# THIS FILE   shared (common/PV8450_202405) – included by project definitions; a change here
+#             affects every definition that includes it. To change one project only, redefine
+#             the item with the SAME NAME in that project's file (it replaces this one).
+# ----------------------------------------------------------------------------------------
+# CONDITIONS  (all lines of a label/item must hold = AND)
+#   col: [lo, hi]              range, limits included; null = open side
+#   col: X   /   col: "X|Y"    equals / any of (text). Numbers: use a range, never equality
+#   prev.col  next.col  prev2.col   same check on a neighbour step (Gap rows count as steps)
+#   or.<name>: [ {..}, {..} ]  at least one block must hold
+#   NaN, a missing neighbour or a missing column NEVER matches
+# LIMIT FORMULAS  cap  vmax  vmin  vbc  vmax_pulse  vmin_pulse  e_nom  std_temp  temp_tol  inf
+#                 this.X  prev.X  next.X  |  abs() min() max()  |  + - * / **
+#   e.g. cc_current_A: [ cap*0.95/3, cap*1.05/3 ]   (C/3 ±5 %)
+# COMMON COLUMNS  mode (CHARGE/DISCHARGE/REST/GAP)  step_phase (CC/CP/CV/CC-CV/CP-CV/REST/OTHER/GAP)
+#   time_duration_s  Current_A_median  Voltage_V_end  cc_current_A  cv_end_current_A
+#   phase_coverage  SOC_PV_start/_end  T_Chamber_degC_mean  T_Cell_degC_start/_end
+#   (all columns + units: docs/definitions_guideline.md §6)
+# ----------------------------------------------------------------------------------------
+# EXAMPLE
+#   CCCV_STD_CHA_UMAX:
+#     description:      C/3 CC-CV charge to vmax at std_temp
+#     base_label:       CHA_UMAX
+#     step_phase:       CC-CV
+#     cc_current_A:     [ cap*0.95/3, cap*1.05/3 ]
+#     or.temp_check:
+#       - { T_Chamber_degC_mean: [ std_temp-temp_tol, std_temp+temp_tol ] }
+#       - { T_Cell_degC_mean:    [ std_temp-temp_tol, std_temp+temp_tol ] }
+# CHECK       python -c "from seg import read_samples, load_definition; s=read_samples()['C48T1_B3']; load_definition(s['definition'], s)"
+#             reports every problem at once (column names are NOT checked – see §6)
+# MORE        docs/definitions_guideline.md  §4 conditions  §5 formulas  §9 standard labels
+# ========================================================================================
+
+standard_labels:
+  #####################################
+  # PV8450 - standard discharge/charge
+  #####################################
+  CCCV_STD_CHA_UMAX:
+    description:      PV 8450 standard charge - C/3 CC-CV to vmax at std_temp
+    base_label:       CHA_UMAX
+    step_phase:       CC-CV
+    cc_current_A:     [ cap*0.95/3, cap*1.05/3 ]
+    cv_end_current_A: [ 0, cap*1.05/20 ]
+    phase_coverage:   [ 0.99, null ]
+    or.temp_check:
+      - { T_Chamber_degC_mean: [ std_temp-temp_tol, std_temp+temp_tol ] }
+      - { T_Cell_degC_start:   [ std_temp-temp_tol, std_temp+temp_tol ],
+          T_Cell_degC_end:     [ std_temp-temp_tol, std_temp+2*temp_tol ] }
+
+  CC_INIT_STD_DCH_UMIN:
+    description: PV8450 - Initial standard discharge - C/3 CC to vmin at std_temp
+    base_label: DCH_UMIN
+    step_phase: CC
+    cc_current_A: [ -cap*1.05/3, -cap*0.95/3 ]
+    phase_coverage: [ 0.99, null ]
+    or.temp_check:
+      - { T_Chamber_degC_mean: [ std_temp-temp_tol, std_temp+temp_tol ] }
+      - { T_Cell_degC_start: [ std_temp-temp_tol, std_temp+temp_tol ],
+          T_Cell_degC_end: [ std_temp-temp_tol, std_temp+2*temp_tol ] }
+    or.init_check: #check that nothing precedes this discharge
+      - { step_id_calc: [ 1, 2 ], next.mode: REST, prev.mode: REST }
+      - { step_id_calc: 0, next.mode: REST }
+
+  CC_STD_DCH_UMIN:
+    description:      PV 8450 standard discharge - C/3 CC to vmin at std_temp
+    base_label:       DCH_UMIN
+    step_phase:       CC
+    cc_current_A:     [ -cap*1.05/3, -cap*0.95/3 ]
+    phase_coverage:   [ 0.99, null ]
+    or.temp_check:
+      - { T_Chamber_degC_mean: [ std_temp-temp_tol, std_temp+temp_tol ] }
+      - { T_Cell_degC_start: [ std_temp-temp_tol, std_temp+temp_tol ],
+          T_Cell_degC_end: [ std_temp-temp_tol, std_temp+2*temp_tol ] }
+
+  ###########################
+  # RPT - 18s CC Pulses @25°C
+  ###########################
+  CC_PULSE_DCH_RPT:
+    description: PV 8450 RPT discharge pulse for 18s, with 1.5C rate at std_temp
+    base_label: PULSE_DCH_TIME
+    step_phase: CC
+    phase_coverage: [ 0.99, 1 ]
+    cc_current_A: [ -cap*1.5*1.05, -cap*1.5*0.95 ]
+    time_duration_s: [ 17.9, 18.1 ]
+    or.temp_check:
+      - { T_Chamber_degC_mean: [ std_temp-temp_tol, std_temp+temp_tol ] }
+      - { T_Cell_degC_mean:    [ std_temp-temp_tol, std_temp+temp_tol ] }
+
+  CC_PULSE_CHA_RPT:
+    description: PV 8450 RPT charge pulse for 18s, with 1.5C rate at std_temp
+    base_label: PULSE_CHA_TIME
+    step_phase: CC
+    phase_coverage: [ 0.99, 1 ]
+    cc_current_A: [ cap*1.5*0.95, cap*1.5*1.05 ]
+    time_duration_s: [ 17.9, 18.1 ]
+    or.temp_check:
+      - { T_Chamber_degC_mean: [ std_temp-temp_tol, std_temp+temp_tol ] }
+      - { T_Cell_degC_mean:    [ std_temp-temp_tol, std_temp+temp_tol ] }
+
+  ###################################################
+  # PV8450 - SOC setting
+  ###################################################
+  CC_DCH_SOC_SET:
+    description: PV 8450 SOC setting by partial discharge, then atleast 30min rest
+    base_label: DCH_Q
+    step_phase: CC
+    phase_coverage: [ 0.99, null ]
+    or.rate_temp:
+      # C/6 at low temperature (mainly for <10°C (0°C, -10°C etc)
+      - cc_current_A: [ -cap*1.05/6, -cap*0.95/6 ]
+        or.temp_check:
+          - { T_Chamber_degC_mean: [ null, 10-temp_tol ] }
+          - { T_Cell_degC_start: [ null, 10-temp_tol ] }
+      # C/3 at high temperature >=10°C (for 10°C, tolerance is +/-3°C)
+      - cc_current_A: [ -cap*1.05/3, -cap*0.95/3 ]
+        or.temp_check:
+          - { T_Chamber_degC_mean: [ 10-temp_tol, null ] }
+          - { T_Cell_degC_start: [ 10-temp_tol, null ] }
+
+  CCCV_DCH_SOC_SET:
+    description: PV 8450 SOC setting discharge with CV at vmin
+    base_label: DCH_UMIN
+    step_phase: CC-CV
+    phase_coverage: [ 0.99, null ]
+    cv_voltage_V: [ vmin-0.002, vmin+0.002 ]
+    cv_duration_s: [ 3*3600, 5.1*3600 ]
+    or.rate_temp:
+      # C/6 below 10 °C
+      - cc_current_A: [ -cap*1.05/6, -cap*0.95/6 ]
+        or.temp_check:
+          - { T_Chamber_degC_mean: [ null, 10+temp_tol ] }
+          - { T_Cell_degC_start: [ null, 10+temp_tol ] }
+
+      # C/3 at/above 10 °C
+      - cc_current_A: [ -cap*1.05/3, -cap*0.95/3 ]
+        or.temp_check:
+          - { T_Chamber_degC_mean: [ 10-temp_tol, null ] }
+          - { T_Cell_degC_start: [ 10-temp_tol, null ] }
+
+  ###################################################
+  # Storage - standard storage days
+  ###################################################
+  STORAGE_28D:
+    description: Storage break ~28 days, tolerance +4/-1 days
+    base_label: GAP
+    time_duration_s: [ 3600*24*27, 3600*24*32 ]
+
+  STORAGE_56D:
+    description: Storage break ~56 days, tolerance +4/-1 days
+    base_label: GAP
+    time_duration_s: [ 3600*24*55, 3600*24*60 ]
+
+  STORAGE_84D:
+    description: Storage break ~84 days, tolerance +4/-1 days
+    base_label: GAP
+    time_duration_s: [ 3600*24*83, 3600*24*88 ]
+
+  STORAGE_112D:
+    description: Storage break ~112 days, tolerance +4/-2 days
+    base_label: GAP
+    time_duration_s: [ 3600*24*110, 3600*24*116 ]

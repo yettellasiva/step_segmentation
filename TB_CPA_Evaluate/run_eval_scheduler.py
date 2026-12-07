@@ -200,7 +200,7 @@ MAX_WORKERS = 1
 
 # ── Daily schedule ────────────────────────────────────────────────────────────
 # Time-of-day to start the daily run (24-hour clock, local time).
-DAILY_RUN_TIMES = ["10:30"]
+DAILY_RUN_TIMES = ["06:30","11:30", "23:30"]
 
 # ── Retry settings ────────────────────────────────────────────────────────────
 # How many times to retry a failed job before giving up (for the day).
@@ -212,7 +212,7 @@ RETRY_WAIT_SECONDS = 60   # 10 minutes
 # ── Run immediately on start ──────────────────────────────────────────────────
 # True  → run all jobs right now, then also wait for the daily schedule.
 # False → wait for the first scheduled time before running.
-RUN_ON_STARTUP = True
+RUN_ON_STARTUP = False
 
 # ============================================================
 # DO NOT EDIT BELOW THIS LINE

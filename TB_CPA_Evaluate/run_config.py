@@ -22,12 +22,12 @@ Run log (auto-created):
 # ============================================================
 
 # Path to the project root folder (contains 03_Harmonized_Data/, 04_Evaluated_Data/, ...)
-BASE_PATH = r"P:\02_CPA\B1_sample"
+BASE_PATH = r"P:\02_CPA\C1-2-03S_sample"
 
 # ── Cell filter ───────────────────────────────────────────────────────────────
 # List specific cell IDs to process. Leave empty [] to process ALL cells.
 # Example: ["EYG1T4600583", "EYFC34605954"]
-RUN_CELL_IDs = ["FCA02A0093"]
+RUN_CELL_IDs = ["EYG5W1600838"]
 
 # ── Skip / rerun control ──────────────────────────────────────────────────────
 # True  → skip cells whose outputs exist and whose sources and parameters
@@ -36,7 +36,7 @@ RUN_CELL_IDs = ["FCA02A0093"]
 SKIP_RERUN = False
 
 # ── Cell parameters ───────────────────────────────────────────────────────────
-NOMINAL_CAPACITY = 215   # Ah — used for C-rates, step detection, Q_std and FCE
+NOMINAL_CAPACITY = 213.2   # Ah — used for C-rates, step detection, Q_std and FCE
 NOMINAL_ENERGY   = None  # Wh — None → FCE_Energy_thruput in step features stays empty
 MAX_CELL_VOLT    = 3.8   # V  — upper cutoff (used for full-charge detection)
 MIN_CELL_VOLT    = 2.5   # V  — lower cutoff (used for full-discharge detection)

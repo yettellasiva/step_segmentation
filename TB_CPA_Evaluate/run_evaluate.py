@@ -40,7 +40,7 @@ TIME_GAP_WARN_S  = 3600
 # raw capacity + reliability flags: needed in memory, exported only in debug mode
 EXPORT_DEBUG_ONLY = ["Q_Ah_cap", "Q_Ah_I",
                      "Time_gap", "Cap_jump_unexplained", "Data_invalid",
-                     "Cap_break", "Cap_anchor", "Q_backref", "SOC_PV_anchor"]
+                     "Cap_break", "Cap_anchor", "Q_backref", "SOC_PV_anchor", "SOC_PV_backref"]
 
 
 def _jsonable(d):

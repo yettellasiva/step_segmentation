@@ -280,16 +280,32 @@ def correct_capacity(df, method, q_cols=None, carry=True):
         df[col_out] = out
     return df
 
-def rereference(Q, brk, ev, q_ref, carry=True):
+def _within(x, rng):
+    """True if all finite values of x lie in [lo, hi]; None bound = open."""
+    x = x[np.isfinite(x)]
+    lo, hi = rng
+    return ((lo is None or (x >= lo).all()) and (hi is None or (x <= hi).all()))
+
+
+def rereference(Q, brk, ev, q_ref, carry=True, valid_range=None, return_backref=False):
     """
     Segment logic of correct_capacity for one array with a per-event reference value.
     Q     : cumulative signal
     brk   : break rows (first row is always a break)
     ev    : event (anchor) rows
     q_ref : value assigned at each event row (array; only ev rows are used)
-    Points after an event are referenced to the latest event in their segment,
-    points before the segment's first event backward to it. Segments without an
-    event are carried over from the neighbouring segment if carry=True, else NaN.
+    valid_range : (lo, hi) or None
+        None : points before a segment's first event are referenced backward to it
+               (original behaviour).
+        (lo, hi) : points before a segment's first event are continued forward from
+               the previous segment's last value (delta across the break = 0). Only if
+               that stretch leaves [lo, hi], or there is no previous value (first
+               segment), is the whole stretch referenced backward to the event.
+    return_backref : bool
+        If True, also return a bool array marking rows referenced backward.
+    Points after an event are referenced to the latest event in their segment.
+    Segments without an event are carried over from the neighbouring segment if
+    carry=True, else NaN.
     """
     n = len(Q)
     idx = np.arange(n)
@@ -305,21 +321,38 @@ def rereference(Q, brk, ev, q_ref, carry=True):
     if ev_idx.size:
         seg_ids, first_pos = np.unique(seg[ev_idx], return_index=True)
         anchor_of_seg[seg_ids] = ev_idx[first_pos]
-    seg_has_anchor = anchor_of_seg >= 0
+
+    # rows at/after an event in their own segment: forward from the latest event
     last_ev = np.maximum.accumulate(np.where(ev, idx, -1))
     same_seg = (last_ev >= 0) & (seg[np.maximum(last_ev, 0)] == seg)
-    anchor_row = np.where(same_seg, last_ev, anchor_of_seg[seg])
-    has_anchor = anchor_row >= 0
-    safe_anchor = np.where(has_anchor, anchor_row, 0)
-    out = np.where(has_anchor, Q - Q[safe_anchor] + q_ref[safe_anchor], np.nan)
-    if carry and not seg_has_anchor.all():
-        no_anchor = np.flatnonzero(~seg_has_anchor)
-        for s in no_anchor:
-            a, b = seg_start[s], seg_end[s]
-            if a > 0 and np.isfinite(out[a - 1]):
-                out[a:b] = Q[a:b] - Q[a] + out[a - 1]
-        for s in no_anchor[::-1]:
+    safe = np.where(same_seg, last_ev, 0)
+    out = np.where(same_seg, Q - Q[safe] + q_ref[safe], np.nan)
+    backref = np.zeros(n, dtype=bool)
+
+    # pre-anchor stretches and segments without event, in time order
+    # (sequential, so each segment can continue from the one before it)
+    for s in range(n_seg):
+        a, b, r = seg_start[s], seg_end[s], anchor_of_seg[s]
+        prev = out[a - 1] if a > 0 else np.nan
+        if r < 0:                                   # no event in segment
+            if carry and np.isfinite(prev):
+                out[a:b] = Q[a:b] - Q[a] + prev
+            continue
+        if r == a:                                  # event on first row: nothing before
+            continue
+        if valid_range is not None and np.isfinite(prev):
+            fwd = Q[a:r] - Q[a] + prev
+            if _within(fwd, valid_range):
+                out[a:r] = fwd
+                continue
+        out[a:r] = Q[a:r] - Q[r] + q_ref[r]         # back-reference whole stretch
+        backref[a:r] = True
+
+    # leading segments without event (before any anchored segment): backward
+    if carry:
+        for s in np.flatnonzero(anchor_of_seg < 0)[::-1]:
             a, b = seg_start[s], seg_end[s]
             if np.isnan(out[a]) and b < n and np.isfinite(out[b]):
                 out[a:b] = Q[a:b] - Q[b - 1] + out[b]
-    return out
+                backref[a:b] = True
+    return (out, backref) if return_backref else out

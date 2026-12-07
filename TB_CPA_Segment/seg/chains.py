@@ -8,7 +8,8 @@ base_label or its standard_label is listed (none listed =
 the segments must be directly adjacent). `skip_pairs: {INIT_RPT>RPT: [REST]}` replaces
 the list for that one pair. Each next segment is the first match of that segment after the
 previous one; if the gap does not fit, the variant fails at this start (no later match is tried).
-Variants are tried per location (the first that fits wins); matches of one chain never overlap each other.
+Variants are tried per location (the first that fits wins); matches of one chain never overlap each other,
+unless the chain has `overlap: true` (then a chain may start at every instance of its first segment).
 Each instance gives one '(whole)' row plus one row per segment part; part_variant /
 part_instance point to the matching segment row of find_segments.
 """
@@ -63,7 +64,7 @@ def find_chains(labeled_steps: pd.DataFrame, segment_rows: list[dict], definitio
     for chain_name, chain_definition in definition["chains"].items():
         last_end, instance = -1, 0
         for first_segment in segment_instances:
-            if first_segment["start"] <= last_end:
+            if first_segment["start"] <= last_end and not chain_definition.get("overlap"):
                 continue
             for variant, segment_sequence in chain_definition["variants"].items():
                 if segment_sequence[0] != first_segment["name"]:

@@ -5,8 +5,8 @@ Find patterns: fixed label sequences (std_cycle = CC_CHA_C3, REST, CC_DCH_C3, RE
 A plain name fits a step if it is the step's base_label or its standard_label.
     pattern_rows = find_patterns(labeled_steps, definition)
 Steps with a label in the pattern's `skip` list may lie between two of its items.
-Every pattern is searched on its own. Matches of one pattern never overlap each other;
-matches of different patterns may overlap. Items with conditions are checked with
+Every pattern is searched on its own. Matches of one pattern never overlap each other
+(unless the pattern has `overlap: true`); matches of different patterns may overlap. Items with conditions are checked with
 item_condition_masks (labeling.py) on the same table.
 `match_variants` is shared with segments.py.
 """
@@ -16,9 +16,10 @@ import pandas as pd
 from .labeling import item_condition_masks, step_label_sets
 logger = logging.getLogger(__name__)
 def match_variants(labels: list, variants: dict, item_masks: dict | None = None,
-                   skip: set | frozenset = frozenset()) -> list[dict]:
+                   skip: set | frozenset = frozenset(), overlap: bool = False) -> list[dict]:
     """Search the label sequence left to right; at each position try the variants in order,
-    keep the first that fits and continue after it (matches never overlap).
+    keep the first that fits and continue after it (matches never overlap), or with overlap=True
+    at the step after its start (matches may share steps).
     Parameters
     ----------
     labels     : per step a label or a tuple of labels, e.g. step_label_sets(labeled_steps)
@@ -29,6 +30,7 @@ def match_variants(labels: list, variants: dict, item_masks: dict | None = None,
     item_masks : {item key: bool array} for items with conditions (item_condition_masks);
                  a token without a mask is compared with the label
     skip       : labels that may be skipped between two parts
+    overlap    : True = try every start position, also inside the previous match
     Skipping: between two tokens any number of steps whose base or standard label is in that gap's
     skip set are passed over. A match never starts or ends on a skipped step. If a step fits the
     next token, the token is taken (it is not skipped); there is no backtracking.
@@ -44,6 +46,7 @@ def match_variants(labels: list, variants: dict, item_masks: dict | None = None,
                                                     {"name": "B", "kind": "label", "labels": ["B"]}]})
         → 2 matches: step_pos 0–1 and 2–3
         match_variants(["A", "S", "B"], {"v": [...same...]}, skip={"S"})   → 1 match: step_pos 0–2
+        pattern A, B, A on ["A", "B", "A", "B", "A"]: 1 match (0–2); overlap=True → 0–2 and 2–4
     """
     item_masks = item_masks or {}
     labels = [step if isinstance(step, (tuple, list, set, frozenset)) else (step,) for step in labels]
@@ -89,7 +92,7 @@ def match_variants(labels: list, variants: dict, item_masks: dict | None = None,
                         parts.append((part_index, part["name"], part["kind"], own[0], own[-1]))
                 matches.append({"variant": variant, "step_pos_start": positions[0],
                                 "step_pos_end": positions[-1], "parts": parts})
-                i = positions[-1] + 1
+                i = positions[0] + 1 if overlap else positions[-1] + 1
                 break
         else:
             i += 1
@@ -118,7 +121,8 @@ def find_patterns(labeled_steps: pd.DataFrame, definition: dict, item_masks: dic
     for pattern_name, pattern in definition["patterns"].items():
         matches = match_variants(labels, {pattern_name: [{"name": pattern_name, "kind": "pattern",
                                                           "labels": pattern["labels"],
-                                                          "gaps": pattern.get("gaps", [])}]}, item_masks)
+                                                          "gaps": pattern.get("gaps", [])}]}, item_masks,
+                                 overlap=pattern.get("overlap", False))
         rows += [dict(level="pattern", name=pattern_name, variant="", instance=instance, part="(whole)",
                       part_index=-1, part_kind="pattern",
                       step_pos_start=m["step_pos_start"], step_pos_end=m["step_pos_end"])

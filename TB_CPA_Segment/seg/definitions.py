@@ -44,9 +44,9 @@ LABEL_COLUMN = {"base_labels": "base_label", "standard_labels": "standard_label"
 NO_LABEL = "NO_LABEL"
 SETTINGS_DEFAULT = {"merge": {}}
 MERGE_KEYS = {"join_adjacent", "bridges"}
-PATTERN_KEYS = {"description", "sequence", "skip"}
-SEGMENT_KEYS = {"description", "variants", "skip"}
-CHAIN_KEYS = {"description", "variants", "skip", "skip_pairs"}
+PATTERN_KEYS = {"description", "sequence", "skip", "overlap"}
+SEGMENT_KEYS = {"description", "variants", "skip", "overlap"}
+CHAIN_KEYS = {"description", "variants", "skip", "skip_pairs", "overlap"}
 RENAMED_CHAIN_KEYS = {"between": "skip", "between_pairs": "skip_pairs"}
 NEIGHBOUR_NAME = re.compile(r"^(?:this|(prev|next)([1-9]\d*)?)$")
 def neighbour_shift(name) -> int | None:
@@ -403,15 +403,17 @@ def load_definition(definition_name: str, sample_config: dict,
                    block = [(column, neighbour, condition)], neighbour = None | "this" | "prevN" | "nextN" | "or",
                    condition = ("range", low, high), ("equal", value | [values])
                                  or ("any", [block, ...])  for an or.<name> group (neighbour "or")
-      patterns   : {pattern: {"description", "labels": [token, ...], "gaps": [set, ...], "skip": set}}
+      patterns   : {pattern: {"description", "labels": [token, ...], "gaps": [set, ...], "skip": set,
+                              "overlap": bool}}
                    nested patterns expanded; token = label name (base or standard) or item key (see item_conditions);
                    gaps[k] = labels that may be skipped between token k and k+1 (the `skip` of the innermost
                    pattern containing both tokens)
-      segments   : {segment: {"description", "variants": {variant: [part, ...]}, "skip": set}}
+      segments   : {segment: {"description", "variants": {variant: [part, ...]}, "skip": set, "overlap": bool}}
                    part = {"name", "kind": "pattern" | "label", "labels": [token, ...], "gaps": [set, ...]};
-                   skip = labels that may be skipped between two parts
+                   skip = labels that may be skipped between two parts;
+                   overlap = True: matches of this name may share steps (default False)
       chains     : {chain: {"description", "variants": {variant: [segment, ...]},
-                            "skip": set, "skip_pairs": {(segment_a, segment_b): set}}}
+                            "skip": set, "skip_pairs": {(segment_a, segment_b): set}, "overlap": bool}}
       settings   : {"merge": {"join_adjacent": set of labels, "bridges": {label: max per merged row | None}}}
       item_conditions : {item key: {"label_checks": [(column, [label, ...]), ...], "block": block,
                                     "display": "REST|GAP"}}; column = None (base or standard label),
@@ -540,6 +542,13 @@ def load_definition(definition_name: str, sample_config: dict,
             if label_name not in known_labels:
                 problems.append(f"{where}: skip label '{label_name}' is not defined")
         return set(map(str, value))
+    def overlap_flag(value, where):
+        """`overlap:` → bool; missing = False."""
+        if value is None:
+            return False
+        if not isinstance(value, bool):
+            problems.append(f"{where}: overlap must be true or false"); return False
+        return value
     pattern_skips = {name: skip_set(value.get("skip"), f"pattern {name}") for name, value in pattern_values.items()}
     pattern_labels: dict[str, list] = {}
     pattern_gaps: dict[str, list] = {}
@@ -573,7 +582,8 @@ def load_definition(definition_name: str, sample_config: dict,
         patterns[pattern_name] = {"description": pattern_value.get("description", ""),
                                   "labels": resolve_pattern(pattern_name),
                                   "gaps": pattern_gaps.get(pattern_name, []),
-                                  "skip": pattern_skips[pattern_name]}
+                                  "skip": pattern_skips[pattern_name],
+                                  "overlap": overlap_flag(pattern_value.get("overlap"), f"pattern {pattern_name}")}
     segments = {}
     for segment_name, segment_value in collected["segments"].items():
         if isinstance(segment_value, (list, str)):
@@ -599,7 +609,8 @@ def load_definition(definition_name: str, sample_config: dict,
                 for name in names]
         segments[segment_name] = {"description": segment_value.get("description", ""),
                                   "variants": resolved_variants,
-                                  "skip": skip_set(segment_value.get("skip"), f"segment {segment_name}")}
+                                  "skip": skip_set(segment_value.get("skip"), f"segment {segment_name}"),
+                                  "overlap": overlap_flag(segment_value.get("overlap"), f"segment {segment_name}")}
     chains = {}
     for chain_name, chain_value in collected["chains"].items():
         if not isinstance(chain_value, dict):
@@ -634,7 +645,8 @@ def load_definition(definition_name: str, sample_config: dict,
                                 f"with segments of this chain ({sorted(segments_in_chain)})")
             skip_pairs[(segment_a, segment_b)] = label_set(pair_labels, f"chain {chain_name} skip_pairs {pair}")
         chains[chain_name] = {"description": chain_value.get("description", ""), "variants": resolved_variants,
-                              "skip": skip, "skip_pairs": skip_pairs}
+                              "skip": skip, "skip_pairs": skip_pairs,
+                              "overlap": overlap_flag(chain_value.get("overlap"), f"chain {chain_name}")}
     if problems:
         raise DefinitionError(f"Definition '{definition_name}' has {len(problems)} problem(s):\n  - "
                               + "\n  - ".join(problems))

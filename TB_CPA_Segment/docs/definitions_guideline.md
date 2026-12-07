@@ -455,7 +455,7 @@ patterns:
 
 - Items: label names, other patterns, `NAME*n` (n times), items with conditions. The string form
   `"std_cycle*2 + REST"` also works, but cannot carry conditions.
-- Keys of the long form: `description`, `sequence`, `skip`.
+- Keys of the long form: `description`, `sequence`, `skip`, `overlap`.
 - **A plain name matches the base label OR the standard label** of a step. `- X` and `- { label: X }` are identical.
 - A pattern may not refer to itself (directly or through others).
 
@@ -487,7 +487,7 @@ patterns:
 ### 10.3 How patterns are matched
 
 Left to right over the merged table. Where the whole sequence fits, the match is recorded and the search
-continues **after its last step**: matches of one pattern never overlap. Different patterns are searched
+continues **after its last step**: matches of one pattern never overlap (unless `overlap: true`, §10.6). Different patterns are searched
 independently and may overlap (`std_cycle` inside `two_cycles`). Every pattern is reported, whether a segment
 uses it or not. With `skip` (§10.5) the steps of a match do not have to be directly adjacent.
 
@@ -517,6 +517,27 @@ items of the pattern, any number of times.
   pattern. Prefer `bridges` for spikes that should never matter, `skip` for steps that are fine in one test only.
 - Keep `skip` narrow: every label added makes unrelated sequences match. Adding `NO_LABEL` makes the pattern
   tolerant to unknown steps – say so when you do it.
+
+### 10.6 `overlap` – matches of one name may share steps
+
+`overlap: true` (default `false`) makes the search try **every** start position, also inside the previous match,
+instead of continuing after it.
+
+```
+steps:          A  B  A  B  A        pattern [ A, B, A ]
+overlap: false  #0 = 0–2             (search goes on at step 3: B A does not fit)
+overlap: true   #0 = 0–2, #1 = 2–4   (step 2 is in both)
+```
+
+- Use it for repeating sequences whose matches share a step (A‑B‑A‑B‑A). Sequences that cannot overlap with
+  themselves (`std_cycle`) give the same result either way.
+- Allowed on patterns, segments and chains; each name decides for itself. Skip rules (§10.5) are unchanged.
+- **Segments:** at each start the variants are still tried in order and the first that fits wins. With variants
+  `4_CYC: [std_cycle*4]`, `3_CYC: [std_cycle*3]` and `overlap: true`, four cycles give `4_CYC` at cycle 1 **and**
+  `3_CYC` at cycle 2 – usually not wanted. Leave it off unless repeats really share steps.
+- **Chains:** a chain may start at every match of its first segment, also inside the previous chain match. The
+  segments **within** one chain still may not overlap (each next segment starts after the previous one ends).
+- Instances are numbered in start order; a step carries the tags of all matches that cover it.
 
 ---
 
@@ -549,7 +570,9 @@ segments:
   third cycle would be left over.
 - Consequence: five cycles in a row = `CAP_CHECK_3` + `CAP_CHECK_2`. If that must not happen, add a boundary
   (e.g. a leading or trailing rest item with a duration condition).
-- Matches of one segment never overlap; different segments may overlap (filter by `name` in the output).
+- Matches of one segment never overlap (unless `overlap: true`, §10.6); different segments may overlap (filter by
+  `name` in the output).
+- Keys: `description`, `variants`, `skip`, `overlap`.
 - Output: one `(whole)` row per match plus one row per part (`std_cycle*3` = parts 0, 1, 2).
 - Name variants `<SEGMENT>_<n>` or by content (`CAP_CHECK_3`), so the output tells which one matched.
 
@@ -576,13 +599,14 @@ How a chain is matched:
    pair). Empty or missing `skip` = the segments must touch. If one step does not fit, the variant fails at this
    start; a later match of the same segment is **not** tried.
 4. Variants are tried in order; the first that completes is recorded and the search continues after it (no overlaps
-   within one chain name).
+   within one chain name, unless `overlap: true`, §10.6).
 
 Rules:
 
 - No conditions in chains; `skip` takes label names only (not patterns), as in patterns and segments (§10.5).
   The old keys `between` / `between_pairs` are errors (renamed).
 - `skip_pairs` keys are `SEGMENT_A>SEGMENT_B`, both segments of this chain.
+- Keys: `description`, `variants`, `skip`, `skip_pairs`, `overlap`.
 - Think about everything that may sit between two segments: rests, Gap rows (`GAP`, `SHORT_GAP_1H`, `STORAGE_*`),
   unmerged spikes (`REST_SPIKE`, `CURRENT_SPIKE`), and steps with `NO_LABEL`. Adding `NO_LABEL` makes the chain
   tolerant to unknown steps – say so when you do it.
@@ -670,8 +694,9 @@ with all step-feature columns plus:
 | `bridged` | `True` for a step dropped as a bridge (e.g. a 0.5 s `REST_SPIKE` inside a discharge) |
 | `pattern`, `segment`, `chain` | tags of every detection that covers the step, joined with `\|`; empty if none. Pattern `NAME#instance` (`std_cycle#2`); segment / chain `NAME.VARIANT#instance` (`RPT.3STD_4PULSE#0`), or `NAME#instance` when the variant is named like the segment (short form) |
 
-- `instance` = 0, 1, 2, … per name in time order. Detections of one name never overlap; different names may
-  (a step can be in `std_cycle#0` and `two_cycles#0`).
+- `instance` = 0, 1, 2, … per name in time order. Detections of one name never overlap (unless it has
+  `overlap: true`, then a step can be in `aba#0` and `aba#1`); different names may (a step can be in
+  `std_cycle#0` and `two_cycles#0`).
 - Parts of a segment / chain are not stored; pattern-based parts are visible in the `pattern` column.
 - Rerun information is stored inside the file (parquet schema metadata `seg_meta`): step file name and
   modification time, definition name and hash, sample hash, `seg_v2_version`, `eval_version`, `written_at`,
@@ -751,6 +776,7 @@ Pitfalls this example would hit:
 - [ ] One `REST` where rests may be split; no `repeat` on `join_adjacent` labels
 - [ ] Multi-line items in block style; duration limits survive merging
 - [ ] `skip` only if needed, narrow, and no label that is also an item next to it
+- [ ] `overlap: true` only for repeats that share steps; on segments, check that shorter variants are not reported inside longer ones
 
 **Segment**
 - [ ] Variants longest / most complete first; behaviour for longer sequences understood
@@ -790,6 +816,8 @@ Pitfalls this example would hit:
 | `settings: unknown key(s) ['collapse']` | old setting; use `merge` |
 | `skip label '…' is not defined` / `skip must be a list` | typo, pattern name, or an item with conditions in `skip` |
 | `'between' was renamed to 'skip'` | old chain key; rename `between` / `between_pairs` to `skip` / `skip_pairs` |
+| `overlap must be true or false` | `overlap:` with another value (`yes`, `1`, text) |
+| same name found twice on shared steps / short variant inside a long one | `overlap: true` (§10.6) |
 | pattern / segment matches unrelated steps | `skip` too wide (e.g. `NO_LABEL`, `REST`) |
 | pattern not found | an unexpected step in between (add its label to `skip`, §10.5); a step has another label than expected; a rest merged with a neighbouring rest; item condition on merged values |
 | segment found with the shorter variant | variant order (longest first) |

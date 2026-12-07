@@ -10,6 +10,7 @@
 #   variants:       V1: [ SEG_A, SEG_B ]          segments only, NAME*n allowed
 #   skip:           [ REST, GAP, SHORT_GAP_1H ]   label names only, no conditions (same key as in patterns / segments)
 #   skip_pairs:     SEG_A>SEG_B: [ ... ]           replaces skip for that pair (optional)
+#   overlap:        true                           a chain may start inside the previous one (default false)
 # RULES
 #   • think of everything that can sit in between: rests, GAP / SHORT_GAP_1H / STORAGE_*,
 #     spikes (REST_SPIKE, CURRENT_SPIKE), NO_LABEL (= tolerate unknown steps)

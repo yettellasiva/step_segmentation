@@ -6,7 +6,7 @@ Find segments: tests made of patterns and labels, with named variants
     segment_rows = find_segments(labeled_steps, definition)
 Variants are tried per location: at each position the first variant that fits wins, so one
 cell can contain RPT_01 at one place and RPT_03 at another. Matches of one segment never
-overlap each other; different segments may overlap (RPT is also found inside INIT_RPT).
+overlap each other (unless `overlap: true`: every start is tried, the first fitting variant wins there); different segments may overlap (RPT is also found inside INIT_RPT).
 Steps with a label in the segment's `skip` list may lie between two parts; inside a pattern
 part the pattern's own `skip` applies. Skipped steps are inside the '(whole)' range, in no part.
 Each instance gives one '(whole)' row plus one row per part (each pattern / label of the
@@ -43,7 +43,8 @@ def find_segments(labeled_steps: pd.DataFrame, definition: dict, item_masks: dic
         item_masks = item_condition_masks(labeled_steps, definition)
     rows = []
     for segment_name, segment in definition["segments"].items():
-        matches = match_variants(labels, segment["variants"], item_masks, segment.get("skip", set()))
+        matches = match_variants(labels, segment["variants"], item_masks, segment.get("skip", set()),
+                                 segment.get("overlap", False))
         for instance, match in enumerate(matches):
             common = dict(level="segment", name=segment_name, variant=match["variant"], instance=instance)
             rows.append({**common, "part": "(whole)", "part_index": -1, "part_kind": "segment",

@@ -113,8 +113,9 @@ with all step-feature columns plus:
 | `bridged` | `True` for a step dropped as a bridge (e.g. a 0.5 s `REST_SPIKE` inside a discharge) |
 | `pattern`, `segment`, `chain` | tags of every detection that covers the step, joined with `\|`; empty if none. Pattern `NAME#instance` (`std_cycle#2`); segment / chain `NAME.VARIANT#instance` (`RPT.3STD_4PULSE#0`), or `NAME#instance` when the variant is named like the segment (short form) |
 
-- `instance` = 0, 1, 2, … per name in time order. Detections of one name never overlap; different names may
-  (a step can be in `std_cycle#0` and `two_cycles#0`).
+- `instance` = 0, 1, 2, … per name in time order. Detections of one name never overlap (unless it has
+  `overlap: true`, then a step can be in `aba#0` and `aba#1`); different names may (a step can be in
+  `std_cycle#0` and `two_cycles#0`).
 - Parts of a segment / chain are not stored; pattern-based parts are visible in the `pattern` column.
 - Rerun information is stored inside the file (parquet schema metadata `seg_meta`): step file name and
   modification time, definition name and hash, sample hash, `seg_v2_version`, `eval_version`, `written_at`,

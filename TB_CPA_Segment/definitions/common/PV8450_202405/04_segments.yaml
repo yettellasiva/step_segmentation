@@ -13,6 +13,8 @@
 #   • short form NAME: [ items ] = one variant named like the segment
 #   • skip: [ LABEL, ... ] (next to variants:) labels that may sit between two PARTS;
 #     inside a pattern part the pattern's own skip applies (guideline §10.5, §11)
+#   • overlap: true   matches of this segment may share steps; also reports shorter variants
+#     inside longer ones – default false (guideline §10.6)
 # THIS FILE   shared (common/PV8450_202405) – included by project definitions; a change here
 #             affects every definition that includes it. To change one project only, redefine
 #             the item with the SAME NAME in that project's file (it replaces this one).

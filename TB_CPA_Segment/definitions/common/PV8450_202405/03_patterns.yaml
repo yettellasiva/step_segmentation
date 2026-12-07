@@ -23,6 +23,8 @@
 #   • skip: [ LABEL, ... ]  labels that may sit between two items (any number, never at start/end);
 #     a step that fits the next item is taken as the item → don't skip a label that is an item next to it;
 #     a nested pattern keeps its own skip inside itself (guideline §10.5)
+#   • overlap: true   matches of this pattern may share steps (A B A B A, pattern A B A → 0–2 and 2–4);
+#     default false = search goes on after each match (guideline §10.6)
 # THIS FILE   shared (common/PV8450_202405) – included by project definitions; a change here
 #             affects every definition that includes it. To change one project only, redefine
 #             the item with the SAME NAME in that project's file (it replaces this one).
